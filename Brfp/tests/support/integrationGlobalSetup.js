@@ -15,7 +15,7 @@ module.exports = async () => {
     await client.connect();
   } catch (err) {
     throw new Error(
-      `Cannot reach PostgreSQL at ${cfg.host}:${cfg.port} (${err.message}). ` +
+      `Cannot reach PostgreSQL at ${cfg.host}:${cfg.port} (${err.code || err.message}). ` +
         'Start it with `docker compose up -d` from the repository root.'
     );
   }
