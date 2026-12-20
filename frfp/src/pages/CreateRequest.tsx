@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState } from 'react';
 import axiosInstance from '../api/axiosInstance';
 import AiLoader from '../components/ui/Loader';
 
@@ -31,7 +31,8 @@ function CreateRequest() {
   const [selectedVendors, setSelectedVendors] = useState<any>({});
   const [currRecordId, setCurrRecordId] = useState<any>();
 
-  const [templateError, setTemplateError] = useState('');
+  // Never set: template errors are not surfaced yet (P0.10).
+  const [templateError] = useState('');
 
   const openTemplateModal = async () => {
     const res = await axiosInstance.get('/api/v1/template-items');

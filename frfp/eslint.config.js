@@ -19,5 +19,10 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Existing pages use `any` widely; P0.10 replaces it with real types and
+      // restores this rule to an error.
+      '@typescript-eslint/no-explicit-any': 'warn',
+    },
   },
 ])
