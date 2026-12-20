@@ -4,6 +4,11 @@ const EmailReply = require('../models/EmailReply');
 const ProcurementRequest = require('../models/procurementRequest');
 const emailQueue = require('../queue/emailQueue');
 const { Op } = require('sequelize');
+const {
+  normalizeMessageIds,
+  extractReplyOnly,
+  findMatchingRequest,
+} = require('../utils/emailParsing');
 
 const SERVICE_START_TIME = new Date();
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
@@ -23,33 +28,6 @@ const IMAP_CONFIG = {
 let imap;
 let reconnectAttempts = 0;
 const MAX_DELAY = 60 * 1000;
-
-function normalizeMessageId(id) {
-  if (!id || typeof id !== 'string') return null;
-  return id.replace(/[<>]/g, '').trim().toLowerCase();
-}
-
-function normalizeMessageIds(value) {
-  if (!value) return [];
-
-  const items = Array.isArray(value) ? value : String(value).split(/\s+/);
-
-  return items.map(normalizeMessageId).filter(Boolean);
-}
-
-function extractReplyOnly(text) {
-  if (!text) return '';
-  const replySeparators = ['\nOn ', '\n> ', 'wrote:', '-----Original Message-----'];
-  let reply = text;
-  for (const sep of replySeparators) {
-    const index = reply.indexOf(sep);
-    if (index !== -1) {
-      reply = reply.substring(0, index);
-      break;
-    }
-  }
-  return reply.trim();
-}
 
 function startImapListener() {
   imap = new Imap(IMAP_CONFIG);
@@ -153,20 +131,7 @@ async function processEmail(parsed) {
       },
     });
 
-    let matchedRequest = null;
-
-    for (const req of allRequests) {
-      const storedIds = Array.isArray(req.email_message_id)
-        ? req.email_message_id.map(normalizeMessageId)
-        : [];
-
-      const found = storedIds.some((id) => referenceIds.includes(id));
-
-      if (found) {
-        matchedRequest = req;
-        break;
-      }
-    }
+    const matchedRequest = findMatchingRequest(allRequests, referenceIds);
 
     const savedReply = await EmailReply.create({
       vendor_email: from,
