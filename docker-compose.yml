@@ -1,0 +1,66 @@
+# Local development infrastructure for the RFP Management System.
+#
+#   docker compose up -d      start PostgreSQL and Redis in the background
+#   docker compose ps         check that both are "healthy"
+#   docker compose down       stop them (data is kept in named volumes)
+#   docker compose down -v    stop them AND delete all local data
+#
+# The Node processes (API, worker, mail ingestion) still run on the host with
+# `npm run dev`. They reach these services through the ports published on
+# 127.0.0.1, so Brfp/.env uses DB_HOST=localhost.
+
+name: rfp
+
+services:
+  postgres:
+    # Official PostgreSQL 16 plus the pgvector extension, which the planned
+    # proposal search needs. The extension is only installed in the image;
+    # a migration enables it (CREATE EXTENSION vector) when that feature lands.
+    image: pgvector/pgvector:pg16
+    environment:
+      # Development-only credentials. Must match DB_* in Brfp/.env.
+      POSTGRES_DB: ${DB_NAME:-rfp}
+      POSTGRES_USER: ${DB_USER:-rfp}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-rfp_dev_password}
+    ports:
+      # Bound to 127.0.0.1 so the database is not reachable from your network.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # Append-only file: queued BullMQ jobs survive a Redis restart.
+    # BullMQ also requires the default eviction policy (noeviction); don't change it.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Application services: added in roadmap task P0.7, after the backend is
+  # split into three entry points and reads REDIS_URL from the environment.
+  # Planned shape (one image, three commands, so the code is built once):
+  #
+  #   api:          command: node src/api.js         ports: 3000
+  #   worker:       command: node src/worker.js      scalable (replicas > 1 is safe)
+  #   mail-ingest:  command: node src/mailIngest.js  exactly ONE replica (one IMAP listener)
+  #
+  # Each will use `depends_on: { postgres: { condition: service_healthy }, ... }`
+  # and reach the services by name (DB_HOST=postgres, REDIS_URL=redis://redis:6379).
+
+volumes:
+  postgres-data:
+  redis-data:

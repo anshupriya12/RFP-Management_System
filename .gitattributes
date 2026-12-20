@@ -1,0 +1,8 @@
+# Keep LF line endings in the repository and working copy on every OS,
+# so Windows checkouts (core.autocrlf=true) don't produce whole-file diffs.
+* text=auto eol=lf
+
+*.pdf binary
+*.png binary
+*.jpg binary
+*.svg text eol=lf

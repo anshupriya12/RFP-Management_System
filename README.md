@@ -8,10 +8,9 @@ Procurement teams can send RFPs via email, collect vendor responses automaticall
 ### a. Prerequisites
 
 Make sure the following are installed:
-- Node.js: v18+ (recommended v20)
-- Package Manager: npm or pnpm
-- Database: PostgreSQL (v13+)
-- Redis: Required for background email processing
+- Node.js: v20
+- Package Manager: npm (backend) and pnpm (frontend)
+- Docker Desktop: runs PostgreSQL and Redis for local development (see `docker-compose.yml`)
 
 Email Account:
 - SMTP access (for sending RFP emails)
@@ -20,8 +19,9 @@ Email Account:
 AI API Key: Google Gemini API key
 
 ### b. Install Steps (Frontend & Backend) 
-Locally setup Redis & BullMQ. 
-For reference - `brew install redis` `brew services start redis`
+Start PostgreSQL and Redis from the repository root:
+`docker compose up -d`
+Wait until `docker compose ps` shows both services as healthy.
 
 Backend Setup
 `cd Brfp`
@@ -33,13 +33,14 @@ Frontend Setup
 
 ### c. Environment Configuration (Email, DB, AI)
 
-Create a .env file in the backend directory (do not commit it):
+Copy `Brfp/.env.example` to `Brfp/.env` and `frfp/.env.example` to `frfp/.env` (never commit `.env` files).
+The database values in `Brfp/.env.example` already match `docker-compose.yml`; fill in the Gemini, SMTP and IMAP values:
 
 - PORT=3000
 
-- DB_NAME=your_db_name
-- DB_USER=your_db_user
-- DB_PASSWORD=your_db_password
+- DB_NAME=rfp
+- DB_USER=rfp
+- DB_PASSWORD=rfp_dev_password
 - DB_HOST=localhost
 - DB_PORT=5432
 
@@ -61,7 +62,7 @@ Create a .env file in the backend directory (do not commit it):
 `npm run worker`
 
 ### e. How to Run Everything Locally
-Start Redis `redis-server` 
+Start PostgreSQL and Redis `docker compose up -d`
 
 Start Email Worker
 `cd Brfp`
