@@ -1,0 +1,36 @@
+{
+  "name": "brfp",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "worker": "node src/workers/emailWorker.js",
+    "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx,json,css,md}\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@google/genai": "^1.37.0",
+    "axios": "^1.13.2",
+    "bullmq": "^5.66.6",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "imap": "^0.8.19",
+    "ioredis": "^5.9.2",
+    "mailparser": "^3.9.1",
+    "nodemailer": "^7.0.12",
+    "pg": "^8.17.1",
+    "pg-hstore": "^2.3.4",
+    "prettier": "^3.8.1",
+    "sequelize": "^6.37.7",
+    "uuid": "^13.0.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.11"
+  }
+}

@@ -1,0 +1,8 @@
+# Environment variables (SECRETS)
+.env
+
+# Redis
+dump.rdb
+
+# OS files
+.DS_Store
