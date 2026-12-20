@@ -79,6 +79,23 @@ Start Frontend
 Frontend: http://localhost:5173
 Backend: http://localhost:3000
 
+### f. Run the tests
+Backend unit tests (no Docker needed)
+`cd Brfp`
+`npm test`
+
+Backend integration tests (needs `docker compose up -d`; uses a separate `rfp_test` database)
+`cd Brfp`
+`npm run test:integration`
+
+Frontend lint, type-check and tests
+`cd frfp`
+`pnpm lint`
+`pnpm typecheck`
+`pnpm test`
+
+See `docs/TESTING_STRATEGY.md` for how the tests are organised.
+
 ## 2. Tech Stack
 Frontend: React, TypeScript, Vite, Tailwind CSS, Axios
 Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, IMAP + Mailparser

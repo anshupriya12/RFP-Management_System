@@ -1,0 +1,67 @@
+# Testing strategy
+
+How the RFP Management System is tested today, what each kind of test is for, and how to run it.
+Updated whenever the test setup changes.
+
+## Test layers
+
+| Layer | Tool | Where | Needs | Command |
+|---|---|---|---|---|
+| Backend unit | Jest 30 | `Brfp/tests/unit` | Nothing: no Docker, no network | `cd Brfp && npm test` |
+| Backend integration | Jest + supertest | `Brfp/tests/integration` | PostgreSQL from `docker compose up -d` | `cd Brfp && npm run test:integration` |
+| Frontend unit / component | Vitest 4 + Testing Library + jsdom | `frfp/src/**/*.test.ts(x)` | Nothing | `cd frfp && pnpm test` |
+| Frontend static checks | ESLint, `tsc -b` | `frfp/src` | Nothing | `pnpm lint`, `pnpm typecheck` |
+
+CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every push to `main` and every pull request.
+
+### Backend unit tests
+- Pure logic, plus modules whose I/O is mocked with `jest.mock`.
+- Gemini (`@google/genai`), the database models and `mailService` are always mocked. `mailService` opens an SMTP connection as soon as it is loaded, so any test that loads `src/app.js` must mock it.
+- API tests use supertest against the Express `app` without starting a server, and only cover requests that are rejected before touching the database.
+- `uuid` v13 is ESM-only and Jest's module loader cannot `require()` it on Node 20, so Jest maps it to `tests/support/uuid.js` (Node's `crypto.randomUUID`). This mapping goes away when the vendor chat is replaced (P1.11).
+
+### Backend integration tests
+- They run against a **separate database, `rfp_test`**, in the same PostgreSQL container. `tests/support/integrationGlobalSetup.js` creates it if it is missing.
+- The harness **refuses any database whose name does not end in `_test`**, because the tests drop and recreate every table. Your development database `rfp` is never touched.
+- `tests/support/integrationEnv.js` sets `DB_*` before the app loads. dotenv never overrides variables that are already set, so a developer's `Brfp/.env` cannot point the tests at real data.
+- Until migrations arrive (P0.6), the schema is created with `sequelize.sync({ force: true })` **on the test database only**. After P0.6 the tests will run the migrations instead, so the migrations themselves are tested.
+- Overrides: `TEST_DB_NAME`, `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER`, `TEST_DB_PASSWORD`, `TEST_DB_ADMIN_DATABASE`. The defaults match `docker-compose.yml`.
+
+### Frontend tests
+- Components render in jsdom. The API is mocked at the `axiosInstance` module, so tests never make HTTP requests.
+- Pages that use routing are wrapped in `MemoryRouter`.
+- Prefer queries by role and visible text (`getByRole`, `findByText`) over CSS selectors, so the tests describe what a user sees.
+
+## Known bugs are pinned, not skipped
+A known bug gets a test that describes the **correct** behaviour, marked as expected to fail:
+
+- Jest: `test.failing(...)`. Vitest: `test.fails(...)`.
+- Each one has a comment naming the roadmap task that fixes it.
+- If someone fixes the bug, the test starts passing and is **reported as a failure**. The fix then has to remove the marker, so a fix can never land silently and a "fixed" bug cannot quietly come back.
+
+Currently pinned:
+
+| Bug | Test | Fixed in |
+|---|---|---|
+| `cosnsole.log` typo makes every AI analysis job throw | `aiAnalyzer.test.js` | P0.3 |
+| AI result is written to every reply of the RFP, not one reply | `aiAnalyzer.test.js` | P0.3 |
+| JSON mode is passed as `generationConfig`, which the SDK ignores | `aiAnalyzer.test.js` | P0.3 |
+| A line starting with "On " is treated as a quote header and cut | `emailParsing.test.js` | P0.8 |
+| Quote separators are tried in list order, not by position in the text | `emailParsing.test.js` | P0.8 |
+| A duplicate vendor email moves the chat to step 2 instead of re-asking | `integration/vendors.test.js` | P1.11 |
+| The Analysis table has 5 headers but 7 cells per row | `Analysis.test.tsx` | P0.10 |
+
+## Rules
+- Never claim a test passed unless it ran. Never weaken, skip or delete a test to get a green result.
+- Every bug fix starts by turning its pinned test (or a new failing test) green.
+- Tests must not need real Gemini, SMTP or IMAP credentials, and must not send email.
+- AI quality is measured with evaluation datasets (P1.12, P2.3), not with unit tests. Unit tests check the code around the model: prompts, schema validation, retries and storage.
+
+## Not covered yet
+- The IMAP listener and the BullMQ worker run end to end. Their pure logic is tested; the I/O is reworked in P0.7 and P0.8 and tested there.
+- Procurement and analysis API round-trips with real data (added as those endpoints are reworked).
+- Coverage thresholds. They will be added once the P0 fixes are in, so the numbers reflect code we intend to keep.
+
+## Environment notes
+- Node 20 reached end of life in April 2026. The frontend test dependencies are pinned to the newest versions that still support Node 20 (Vitest 4, jsdom 27, jest-dom 6.9). Moving to Node 22 or 24 LTS unlocks Vitest 5, jsdom 31 and jest-dom 8.
+- On this Windows machine Node is only on the Git Bash path, and pnpm runs through corepack. `frfp/package.json` pins `"packageManager": "pnpm@9.15.9"`.
