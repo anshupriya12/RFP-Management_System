@@ -141,7 +141,7 @@ Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, IMAP
 
 All routes are under `/api/v1`. Every response carries an `X-Request-Id` header.
 
-**Authentication.** `POST /auth/login` with `{ email, password }` sets an httpOnly session cookie (`rfp.sid`); `POST /auth/logout` ends the session; `GET /auth/me` returns the current user. Every other route except `/health` needs that cookie (401 `UNAUTHENTICATED` without it, 403 `FORBIDDEN` for the wrong role). Every POST/PATCH must also send `X-Requested-With: XMLHttpRequest` (403 `CSRF_CHECK_FAILED` otherwise). Login answers 401 `INVALID_CREDENTIALS` for any wrong email/password, and 429 `TOO_MANY_ATTEMPTS` after 10 failures for one email in 15 minutes.
+**Authentication.** `POST /auth/login` with `{ email, password }` sets an httpOnly session cookie (`rfp.sid`); `POST /auth/logout` ends the session; `GET /auth/me` returns the current user. Every other route except `/health` needs that cookie (401 `UNAUTHENTICATED` without it, 403 `FORBIDDEN` for the wrong role). Every POST/PUT/PATCH must also send `X-Requested-With: XMLHttpRequest` (403 `CSRF_CHECK_FAILED` otherwise). Login answers 401 `INVALID_CREDENTIALS` for any wrong email/password, and 429 `TOO_MANY_ATTEMPTS` after 10 failures for one email in 15 minutes.
 
 Successful responses look like `{ "success": true, "message": "...", "data": ... }`.
 
@@ -149,43 +149,31 @@ Errors always look like this (internal details are only in the server log, finda
 
 `{ "success": false, "message": "vendor_ids must be positive integers", "code": "VALIDATION_ERROR", "requestId": "...", "errors": [{ "field": "vendor_ids.0", "message": "..." }] }`
 
-Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` (409), `SESSION_EXPIRED` (410), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
+Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` / `NOT_READY` / `INVALID_STATUS` / `DRAFT_IN_PROGRESS` / `RFP_LOCKED` / `RFP_NOT_APPROVED` (409), `SESSION_EXPIRED` (410), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `EMAIL_SEND_FAILED` (502), `QUEUE_UNAVAILABLE` (503).
 
 The endpoint list below predates the current code in places; it is rewritten in `docs/API_DOCUMENTATION.md`.
 
-Procurement APIs
-(i) Create RFP Template Items
+RFP APIs (P1.3). Buyers write; evaluators may read (admins always may).
 
-POST `/procurement/template-items`
-Request
-`{
-  "items": [
-    { "question": "Pricing model?" },
-    { "question": "Delivery timeline?" }
-  ]
-}`
+| Route | What it does |
+|---|---|
+| POST `/rfps` `{ request }` | Creates a draft RFP and queues the AI draft. **202** `data: { id, reference, ai_draft_status: 'pending' }`. 503 `QUEUE_UNAVAILABLE` if Redis is down (the RFP then shows `failed`). |
+| GET `/rfps` | List: `id, reference, title, status, ai_draft_status, submission_deadline, createdAt`. |
+| GET `/rfps/:id` | The whole RFP: details, `sections` `[{ key, title, content, source }]`, `requirements`, `criteria`, `open_questions` `[{ id, field, question, source, answer, dismissed }]`, and `approval_problems` (why it cannot be approved yet). Poll it while `ai_draft_status` is `pending`/`processing`. |
+| PATCH `/rfps/:id` | Any of `title`, `currency` (3 letters), `budget_amount`, `submission_deadline` (YYYY-MM-DD), `sections`. A changed section becomes `source: 'user'`. |
+| PUT `/rfps/:id/requirements` `{ requirements }` | Replaces the list. Changed or new rows become `source: 'user'`. |
+| PUT `/rfps/:id/criteria` `{ criteria: [{ key, weight }] }` | Keys: `technical`, `price`, `delivery`, `warranty`, `payment_terms` (defaults 35/30/15/10/10). |
+| POST `/rfps/:id/answers` `{ answers: [{ id, answer } or { id, dismissed: true }], redraft = true }` | Saves answers; with `redraft` the AI drafts again (**202**), keeping everything the buyer wrote. |
+| POST `/rfps/:id/redraft` | Drafts again (for example after `failed`). **202**. |
+| POST `/rfps/:id/approve` | `draft → approved`, recorded in `audit_logs`. 409 `NOT_READY` with the reasons in `errors`. |
 
-Success Response
-`{
-  "message": "Template items saved successfully"
-}`
-Error Response
-`{
-  "error": "Invalid input"
-}`
-
-(ii) Create RFP Request
-
-POST `/api/v1/request-proposal`
-
-Request: `{ "request": "50 laptops with 16 GB RAM, delivery in 30 days" }`
-Response: `{ "success": true, "message": "RFP generated", "data": { "id": 7, "reference": "RFP-2026-0007", "rfp": { ... } } }`. The RFP is stored as a `draft` owned by the logged-in user. The `rfp` values are usually text but may be lists or objects. A Gemini failure returns 502 `AI_ERROR`.
+Edits: 409 `DRAFT_IN_PROGRESS` while the AI drafts, 409 `RFP_LOCKED` once sent. Editing an approved RFP returns it to `draft` (audited).
 
 (iii) Send RFP Email
 
 POST `/api/v1/send-email`
 
-Sends the stored RFP to registered vendors. Recipients and content are loaded from the database; the request only names them.
+Sends the stored, **approved** RFP to registered vendors (409 `RFP_NOT_APPROVED` otherwise). Recipients and content are loaded from the database; the request only names them. The email shows the reference, title, deadline, sections and requirements; never the budget.
 
 Request
 `{

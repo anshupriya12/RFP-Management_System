@@ -4,6 +4,16 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.3 — Intelligent RFP drafting
+- **Structured drafts:** a new prompt (`draft_rfp@v2`) returns sections, measurable requirements (category, mandatory, metric, comparator, target, unit), currency, budget, deadline and clarification questions. **Unknown values are null with a question; nothing is invented.** Code adds a question for every needed value the AI left out (`services/rfpContent.js`).
+- **Drafting runs in the background** (queue `rfp-drafts` in the worker process). `POST /api/v1/rfps` answers 202 at once; `ai_draft_status` shows pending, processing, ready or failed (migration `0006`).
+- **New `/rfps` API:** read, edit details and sections, replace requirements, set criteria weights (defaults 35/30/15/10/10), answer or dismiss questions, draft again with the answers, approve. A second draft keeps everything the buyer wrote.
+- **Approval:** `draft → approved` needs a finished draft, at least one requirement, targets for measurable requirements, weights that add up to 100, no open questions and a deadline. Approval and its withdrawal (any edit after approval) are written to `audit_logs`.
+- **Sending:** only approved RFPs are sent (409 `RFP_NOT_APPROVED`). The email is built from the database: reference, title, deadline, sections and a requirements table. The budget is never sent. A sent RFP cannot be edited.
+- **Frontend:** the RFPs page (new request and list) and a new editor (`/rfps/:id`) with drafting progress, questions, sections, requirements, weights with a running total, approval with the reasons it is blocked, and vendor sending once approved. Printable view at `/rfps/:id/print`. Evaluators see RFPs read-only.
+- **Removed:** `POST /request-proposal`, `GET/POST /template-items` and the 13-checkbox template modal (replaced by structured requirements). The `ProcurementTemplates` table and its data are kept.
+- RFPs created before P1.3 still open: their old sections show as text sections.
+
 ### P1.2 — LLM gateway
 - **One gateway for every Gemini call** (`Brfp/src/ai/`, documented in `docs/AI_PIPELINE.md`). It replaces `geminiService.js` and `aiAnalyzer.js`, which each created their own client.
   - The model comes from `GEMINI_MODEL`.

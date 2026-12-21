@@ -14,7 +14,8 @@ Every LLM call goes through one gateway, `Brfp/src/ai/client.js`. It is the only
 ## Prompts in use
 | Prompt | Used by | Output schema (Zod) |
 |---|---|---|
-| `draft_rfp@v1` | `POST /request-proposal` (synchronous; moves to a job in P1.3) | Exactly the chosen template fields, or any non-empty set of sections. Each value is text or a list of text. |
+| `draft_rfp@v2` | The drafting job (`workers/rfpDrafting.js`, queue `rfp-drafts`) | `title`, `currency`, `budget_amount`, `submission_deadline` (each nullable), `sections` (fixed keys), `requirements` (category, mandatory, metric, comparator, target, unit), `clarification_questions`. |
+| `draft_rfp@v1` | Not used since P1.3 (kept: older `ai_calls` rows name it) | The old free-form fields. |
 | `score_reply@v1` | The reply worker (`workers/replyAnalysis.js` → `services/replyScoring.js`) | `{ score: 1–10, reason: non-empty }`, nothing else. A stopgap until deterministic evaluation (P1.9). |
 
 A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so every `ai_calls` row can be traced to the exact text that produced it.
@@ -35,8 +36,17 @@ A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so eve
 
 ## Linking calls to records ("which prompt version made this?")
 - **Reply scores:** `generate` gets `entity: { type: 'email_reply', id }`.
-- **RFP drafts:** the call runs before the RFP exists, so the controller calls `linkCalls(callIds, { type: 'procurement_request', id })` after creating it.
+- **RFP drafts:** the job passes `entity: { type: 'procurement_request', id }`. (`linkCalls` remains for a call made before its record exists.)
 - Query: `SELECT prompt_id, prompt_version, model FROM ai_calls WHERE entity_type = 'email_reply' AND entity_id = 42 AND status = 'ok'`.
+
+## RFP drafting (P1.3)
+1. `POST /rfps` stores the RFP (`ai_draft_status: pending`, default criteria) and queues a job. The request returns at once (202); the editor polls.
+2. The job sends the buyer's request and, on a second draft, the previous draft and the buyer's answers, each between delimiters. The prompt says: **unknown → null and a question; never invent**.
+3. Code then checks the output (`services/rfpContent.finalizeDraft`): every standard section is present, malformed currency or dates become null, and a question is **added by code** for any measurable requirement without a target, a missing budget or deadline, and an empty scope, deliverables or timeline section. This does not depend on the model asking.
+4. `mergeDraft` applies it without overwriting the buyer: sections and requirements marked `source: user` are kept, filled values stay, answered or dismissed questions are kept and not asked again.
+5. Failures follow the same rules as the reply worker below: a permanent AI error marks the draft `failed` at once; temporary ones are retried by BullMQ. The buyer can draft again, or fill the RFP in by hand.
+
+The AI only drafts. Approval is a person's decision, checked by code (`services/rfpWorkflow.approvalProblems`) and written to `audit_logs`.
 
 ## Failures in the reply worker
 | AI error | What happens |
@@ -48,6 +58,5 @@ The gateway's retries cover blips of a few seconds. BullMQ's cover longer outage
 
 ## Not yet
 - **Skipping calls for unchanged input** (by content hash) arrives with documents (P1.6–P1.7).
-- **The synchronous drafting call** has a timeout but no queue until P1.3.
 - **The live API is not called in CI.** Gemini's acceptance of each generated JSON Schema is verified by hand when a prompt changes.
 - **Evaluation datasets** (P1.12) measure accuracy.
