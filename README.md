@@ -37,6 +37,7 @@ Copy `Brfp/.env.example` to `Brfp/.env` and `frfp/.env.example` to `frfp/.env` (
 The database values in `Brfp/.env.example` already match `docker-compose.yml`; fill in the Gemini, SMTP and IMAP values:
 
 - PORT=3000
+- CORS_ORIGIN=http://localhost:5173 (comma-separated list of allowed frontend origins)
 
 - DB_NAME=rfp
 - DB_USER=rfp
@@ -55,6 +56,10 @@ The database values in `Brfp/.env.example` already match `docker-compose.yml`; f
 - IMAP_PORT=993
 - IMAP_USER=your_email@gmail.com
 - IMAP_PASS=your_email_app_password
+
+- REDIS_URL=redis://127.0.0.1:6379
+
+Optional: `GEMINI_SCORING_MODEL`, `SMTP_SECURE` (defaults to true on port 465). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
 
 
 ### d. Start the email worker
@@ -134,13 +139,18 @@ Request
 
 (iii) Send RFP Email
 
-POST `/procurement/send-email`
+POST `/api/v1/send-email`
+
+Sends the stored RFP to registered vendors. Recipients and content are loaded from the database; the request only names them.
 
 Request
 `{
-  "vendorEmail": "vendor@example.com",
-  "procurementRequestId": "uuid"
+  "rfp_id": 7,
+  "vendor_ids": [2, 5]
 }`
+
+`vendor_ids`: 1–50 positive integers. Unknown ids return 400 and nothing is sent.
+Response: `{ "success": true, "message": "...", "sent_vendors": [...], "message_ids": [...], "failed": [...] }`. If every send fails the status is 502.
 
 (iv) Vendor APIs
 Create Vendor

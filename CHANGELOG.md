@@ -4,6 +4,16 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.4 — Security quick wins
+- **Open email relay closed:** `POST /api/v1/send-email` now takes `{ rfp_id, vendor_ids }` and loads recipients and content from the database. Client-supplied `rfp` and `vendors` are ignored. `vendor_ids` must be 1–50 positive integers; unknown ids return 400 and nothing is sent. **Breaking API change**; the frontend is updated in the same release.
+- A failed send no longer loses the others: Message-IDs of the emails that went out are saved, and the response lists `failed` vendors (502 if none were sent). The UI shows the server's message and no longer claims success on error.
+- **TLS checks restored:** removed `NODE_TLS_REJECT_UNAUTHORIZED='0'` (which disabled certificate checks for every HTTPS call in the process) and `rejectUnauthorized: false`.
+- RFP emails HTML-escape the vendor name and every field; nested AI values render as text instead of `[object Object]`.
+- `helmet` security headers; explicit 100 KB JSON body limit; CORS origins from `CORS_ORIGIN`.
+- Settings from env with development defaults (`config/env.js`): `REDIS_URL`, `IMAP_HOST`/`IMAP_PORT` (previously documented but ignored), `SMTP_SECURE` (defaults to true only on port 465, so port 587 now works).
+- Removed dead `config/mailer.js`, `config/geminiClient.js` and the backend `axios` dependency.
+- Not yet closed: anyone who can reach the API can still register a vendor and trigger sends to registered vendors until authentication (P0.9). Internal error messages are still returned to clients until P0.5.
+
 ### P0.3 — AI scoring pipeline fixed (stopgap)
 - Each reply is now scored on its own. Jobs carry `reply_id` (job id `reply-<id>`, so a reply is queued at most once); the worker loads that reply instead of the RFP's latest one; the result is written `WHERE id = reply_id` instead of to every reply of the RFP.
 - Removed the `cosnsole.log` typo that made every job throw after saving.
