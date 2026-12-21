@@ -4,6 +4,15 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.7 — Three separate backend processes
+- **The backend now runs as three processes:** API (`src/api.js`), worker (`src/worker.js`) and mail ingestion (`src/mailIngest.js`). Before, the API process also ran a job worker and the mailbox listener, so the documented setup (`npm run dev` + `npm run worker`) ran two workers, and any second API copy would have read the mailbox twice.
+- **You now start all three:** `npm run dev`, `npm run dev:worker`, `npm run dev:mail`. `src/server.js` remains as an alias for the API; `npm run worker` still works.
+- **Graceful shutdown** on SIGTERM and Ctrl+C (`src/process/lifecycle.js`): stop taking work, finish what is running, close connections, exit 0; exit 1 after a 10 s timeout. nodemon restarts with SIGTERM (`nodemon.json`) so the same shutdown runs in development.
+- All three processes check for pending migrations at startup.
+- `stopImapListener()`: no reconnect after shutdown starts, and emails being saved are finished first.
+- **Docker (optional):** `Brfp/Dockerfile` (one image, non-root) and `migrate`, `api`, `worker`, `mail-ingest` services in `docker-compose.yml` under the `app` profile. Plain `docker compose up -d` is unchanged.
+- CI: Redis service for the process tests; the Docker image is built on every run.
+
 ### P0.6 — Database migrations
 - **The schema is now managed by migrations** (`Brfp/migrations/`, run with Umzug) instead of `sequelize.sync({ alter: true })` at every server start, which could silently change or drop columns.
 - `npm run db:migrate`, `db:migrate:undo` and `db:status`. The API refuses to start while migrations are pending, with a message saying which command to run.

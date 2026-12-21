@@ -28,6 +28,9 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 - The harness **refuses any database whose name does not end in `_test`**, because the tests drop and recreate every table. Your development database `rfp` is never touched.
 - `tests/support/integrationEnv.js` sets `DB_*` before the app loads. dotenv never overrides variables that are already set, so a developer's `Brfp/.env` cannot point the tests at real data.
 - The integration global setup resets the `rfp_test` schema and runs the real migrations, so every run also tests them. No test uses `sync()` to build the test database.
+- `processes.test.js` starts the real API, worker and mail-ingestion processes (child processes, against `rfp_test` and Redis database 15) and checks that each does only its own job, refuses to start with pending migrations, and exits 0 on SIGTERM. Windows has no real SIGTERM (`child.kill('SIGTERM')` ends the process without running its handlers), so the signal is delivered over IPC by `tests/support/signalBridge.js`, which runs exactly the same handlers; a separate test sends the real OS signal and runs on Linux only (CI), and is skipped on Windows.
+- `workerShutdown.test.js` proves the worker finishes a running job before it closes. `lifecycle.test.js` and `imapLifecycle.test.js` (unit) cover the shutdown order, timeouts and the IMAP reconnect guard. The guard can't be seen from outside the process, because `process.exit` also cancels timers, so it is tested directly.
+- Tests that run a worker use Redis database 15 (`TEST_REDIS_URL` to override), so they never take jobs from the development queue.
 - `migrations.test.js` uses throwaway databases (`rfp_mig_*_test`) and checks that:
   - the migrated schema (columns, types, defaults, constraints, indexes) is identical to what the models describe, so a model change without a migration fails;
   - up → down → up on an empty database returns to the same schema;

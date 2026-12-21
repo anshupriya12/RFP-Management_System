@@ -64,40 +64,38 @@ Optional: `GEMINI_SCORING_MODEL`, `SMTP_SECURE` (defaults to true on port 465). 
 
 ### d. Create the database tables
 
-The schema is managed by migrations in `Brfp/migrations/`. Run them once after setup, and again whenever you pull new ones (the API refuses to start while any are pending):
+The schema is managed by migrations in `Brfp/migrations/`. Run them once after setup, and again whenever you pull new ones (the backend processes refuse to start while any are pending):
 
 `cd Brfp`
 `npm run db:migrate`
 
 `npm run db:status` lists applied and pending migrations; `npm run db:migrate:undo` reverts the latest one. A database created by an older version of the app (which built tables at startup) is adopted without changes.
 
-### e. Start the email worker
+### e. The three backend processes
 
-`npm run worker`
+The backend is one codebase with three processes. **All three must run** for the full workflow:
+
+| Process | Command (in `Brfp/`) | What it does | Copies |
+|---|---|---|---|
+| API | `npm run dev` (or `npm start`) | HTTP API for the frontend | any number |
+| Worker | `npm run dev:worker` (or `npm run start:worker`) | Scores vendor replies from the queue | any number |
+| Mail ingestion | `npm run dev:mail` (or `npm run start:mail`) | Watches the mailbox, stores replies, queues them | **exactly one** |
+
+The `dev:*` commands restart on code changes (nodemon); the `start*` commands don't. Each process shuts down cleanly on Ctrl+C or SIGTERM: it stops taking new work, finishes what is running (requests, the current job, emails being saved), then closes its connections. Without the worker, replies are stored but never scored; without mail ingestion, replies are never collected.
 
 ### f. How to Run Everything Locally
-Start PostgreSQL and Redis `docker compose up -d`
-
-Apply database migrations
-`cd Brfp`
-`npm run db:migrate`
-
-Start Email Worker
-`cd Brfp`
-`npm run worker`
-
-Start Backend API
-`cd Brfp`
-`npm run dev`
-
-Start Frontend
-`cd frfp`
-`pnpm dev`
+1. Start PostgreSQL and Redis: `docker compose up -d` (repository root)
+2. Apply database migrations: `cd Brfp` then `npm run db:migrate`
+3. In three terminals, in `Brfp/`: `npm run dev`, `npm run dev:worker`, `npm run dev:mail`
+4. Start the frontend: `cd frfp` then `pnpm dev`
 
 Frontend: http://localhost:5173
 Backend: http://localhost:3000
 
-### f. Run the tests
+**Or run the backend in Docker** (instead of step 2 and 3; needs `Brfp/.env`):
+`docker compose --profile app up -d --build` builds one image and starts `migrate` (runs once), `api`, `worker` and `mail-ingest`. Stop with `docker compose --profile app down`. Don't run the npm processes at the same time.
+
+### g. Run the tests
 Backend unit tests (no Docker needed)
 `cd Brfp`
 `npm test`
