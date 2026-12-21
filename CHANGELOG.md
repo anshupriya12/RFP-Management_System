@@ -4,6 +4,14 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.8 — Human review of extracted values
+- **Review page** (`/proposals/:id/review`, linked from the proposals panel as "Review values"): every value grouped as commercial terms, line items and requirements, with its status, the vendor's words and "Open page", which shows the stored page text with the quote highlighted. A filter shows only the values that need checking.
+- **Confirm or correct** (`PATCH /extracted-fields/:id`, buyers and evaluators): `human_verified` or `human_edited`, with an optional note. Corrections are checked against each field's type (`services/extraction/reviewRules.js`). The AI's value is kept (migration `0011`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`). A corrected currency becomes the unit of the money values.
+- **Safe with several reviewers:** a change made since the page was loaded gives 409 instead of being overwritten; fields of an older run and proposals being extracted cannot be changed.
+- **Review complete** (`POST /proposals/:id/review-complete`): allowed once no value is `quote_not_found`, `inconsistent` or `conflicting`; the proposal becomes `verified` and records who and when. A later change reopens it.
+- **Audited:** every confirmation, correction, completion and reopening is in `audit_logs`, in the same transaction as the change.
+- **New runs keep reviews** of values the AI found again unchanged (same value and quote); anything else is reviewed again.
+
 ### P1.7 — Structured proposal extraction with verified evidence
 - **Each proposal is extracted once all its documents are read** (queue `proposal-extract`, `workers/proposalExtract.js`): one Gemini call with all its pages (prompt `extract_proposal@v1`), returning commercial terms, up to 50 line items and the vendor's value for each RFP requirement. Every value carries evidence: a page label and the vendor's exact words. The model never sees database ids, and never scores.
 - **Verification by code** (`services/extraction/verify.js`): `verified`, `quote_not_found`, `inconsistent` (a number not in its quote, quantity × unit price ≠ line total, line totals ≠ total before or after tax) or `missing`.

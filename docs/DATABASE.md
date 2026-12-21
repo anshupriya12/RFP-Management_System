@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0010)
+## Tables (after migration 0011)
 
 ```mermaid
 erDiagram
@@ -73,7 +73,7 @@ erDiagram
 ### `proposals`
 - One row per (RFP, vendor) (unique index `proposals_rfp_id_vendor_id`), created or reused by mail ingestion for every matched reply (`services/ingest/ingestEmail.js`, an `INSERT … ON CONFLICT`). A revised quote adds documents to the same proposal.
 - `status`: `received | processing | needs_review | verified | failed`. Ingestion sets `received`, also again when a new email arrives (there is something new to review); extraction (P1.7) moves it to `processing`, then `needs_review` or `failed`; `verified` comes with review (P1.8).
-- `invitation_id` (SET NULL), `reviewed_by` / `reviewed_at` (for the review in P1.8).
+- `invitation_id` (SET NULL), `reviewed_by` / `reviewed_at`: who marked the review complete, and when (P1.8); cleared when a later change reopens it.
 - Replies from unexpected senders and unmatched emails get no proposal.
 
 ### `documents`
@@ -96,7 +96,8 @@ erDiagram
 - One row per value of a run: `field_key` is a commercial or terms field (`currency`, `total_price`, `prices_include_tax`, `tax_rate_percent`, `delivery_days`, `warranty_months`, `support_terms`, `payment_net_days`, `advance_payment_percent`, `validity_days`), `line_item` (`item_index` = row, `value` = `{ description, quantity, unit_price, line_total }`) or `requirement` (`requirement_id`, SET NULL; `item_index` = its position). Unique (`extraction_id`, `field_key`, `item_index`).
 - `value` (jsonb, null when not stated) and `unit` (`days`, `months`, `%`, the currency, or the vendor's unit for a requirement).
 - Evidence: `evidence_document_id` (SET NULL), `evidence_locator` (as in `document_pages`), `evidence_quote` (the vendor's words, as the model gave them).
-- `verification`: `verified`, `quote_not_found`, `inconsistent`, `missing` (set by code, `services/extraction/verify.js`), `conflicting` (reserved), `human_verified`, `human_edited` (review, P1.8); `verification_note` says why.
+- `verification`: `verified`, `quote_not_found`, `inconsistent`, `missing` (set by code, `services/extraction/verify.js`), `conflicting` (reserved), `human_verified`, `human_edited` (review, P1.8); `verification_note` says why (the code's reason, kept after a review).
+- Review (P1.8, `services/extraction/review.js`): after a person's change, `value` / `unit` / `verification` are the reviewed result (what evaluation reads) and `ai_value` / `ai_unit` / `ai_verification` keep what the AI and code produced (null until the first human change, never overwritten by a later one). `reviewed_by_user_id` (users, SET NULL), `reviewed_at`, `review_note` (≤ 500). Each change is also in `audit_logs` (`extracted_field.confirm` / `.edit`, with before and after). A new run copies a review onto a field only when the AI's value and quote are identical (`extraction.reviews_carried_over`, actor null).
 - `proposal_id` is repeated for queries by proposal; deleted with the run or the proposal.
 
 ## Migrations
@@ -112,6 +113,7 @@ erDiagram
 | `0008-proposals-documents.js` | `proposals`, `documents`, `email_replies.match_status` and `raw_storage_key`. Backfill: `sender_mismatch` from `ai_status`; one proposal per invitation with a matched reply; one `email_body` document per stored reply. Undo is refused while attachments, unmatched or raw emails, or reviewed proposals exist. |
 | `0009-document-text.js` | `document_pages`; `documents.text_status`, `text_error`, `page_count`. Existing documents keep `text_status` null; the worker marks them `pending` and queues them when it starts. Undo is refused while any page exists. |
 | `0010-proposal-extraction.js` | `proposal_extractions`, `extracted_fields`. Undo is refused while any extraction exists. |
+| `0011-field-review.js` | `extracted_fields`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`. Undo is refused once any field has been reviewed. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;
