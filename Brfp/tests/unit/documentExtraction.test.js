@@ -1,4 +1,4 @@
-// Text extraction (P1.6): every extractor run the way production runs it, in its own thread
+// Text extraction (P1.6): every extractor run the way production runs it, in its own process
 // (runExtraction), on real files built in memory; and the limits that protect the worker.
 const path = require('path');
 const { runExtraction } = require('../../src/services/documents/runExtraction');
@@ -9,7 +9,7 @@ const { columnName, guessDelimiter } = require('../../src/services/documents/she
 const { pdfFile } = require('../support/pdfFile');
 const { docxFile, xlsxFile } = require('../support/officeFiles');
 
-const thread = (name) => path.join(__dirname, '../support/threads', name);
+const child = (name) => path.join(__dirname, '../support/extractionProcesses', name);
 const failsWith = (promise, code) =>
   expect(promise).rejects.toMatchObject({ name: 'ExtractionError', code });
 
@@ -157,11 +157,11 @@ describe('XLSX and CSV', () => {
   });
 });
 
-describe('the extraction thread protects the worker', () => {
+describe('the extraction process protects the worker', () => {
   test('a parser that hangs is stopped after the timeout', async () => {
     const started = Date.now();
     await failsWith(
-      runExtraction('pdf', Buffer.from('x'), { script: thread('hang.js'), timeoutMs: 300 }),
+      runExtraction('pdf', Buffer.from('x'), { script: child('hang.js'), timeoutMs: 300 }),
       'timeout'
     );
     expect(Date.now() - started).toBeLessThan(5000);
@@ -169,23 +169,23 @@ describe('the extraction thread protects the worker', () => {
 
   test('a parser that crashes or exits fails the document, not the process', async () => {
     await failsWith(
-      runExtraction('pdf', Buffer.from('x'), { script: thread('crash.js') }),
+      runExtraction('pdf', Buffer.from('x'), { script: child('crash.js') }),
       'parser_crashed'
     );
     await failsWith(
-      runExtraction('pdf', Buffer.from('x'), { script: thread('exit.js') }),
+      runExtraction('pdf', Buffer.from('x'), { script: child('exit.js') }),
       'parser_crashed'
     );
   });
 
   test('a parser that uses too much memory is stopped at the heap limit', async () => {
     await failsWith(
-      runExtraction('pdf', Buffer.from('x'), { script: thread('memory.js'), maxHeapMb: 32 }),
+      runExtraction('pdf', Buffer.from('x'), { script: child('memory.js'), maxHeapMb: 32 }),
       'parser_crashed'
     );
   }, 30000);
 
-  test("the caller's buffer stays usable after the thread took its copy", async () => {
+  test("the caller's buffer stays usable after it was sent to the process", async () => {
     const file = pdfFile(['Unit price 900 USD per laptop']);
     const before = Buffer.from(file);
     await runExtraction('pdf', file);

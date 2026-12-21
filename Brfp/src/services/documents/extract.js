@@ -1,5 +1,5 @@
-// Picks the extractor for a stored document's type. Runs inside the extraction thread
-// (extractionThread.js). Returns [{ locator, content }] or throws ExtractionError.
+// Picks the extractor for a stored document's type. Runs inside the extraction process
+// (extractionProcess.js). Returns [{ locator, content }] or throws ExtractionError.
 const { pdfPages } = require('./pdfText');
 const { docxPages } = require('./docxText');
 const { xlsxPages, csvPages } = require('./sheetText');
@@ -8,7 +8,7 @@ const { ExtractionError } = require('./pages');
 
 // DOCX and XLSX are ZIP archives: one that would unpack to more than this is refused before
 // it is opened (a "zip bomb" would exhaust memory). The sizes are those the archive's index
-// claims; the thread's memory limit and timeout cover an archive that lies about them.
+// claims; the process's memory limit and timeout cover an archive that lies about them.
 const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
 
 function checkUnpackedSize(buffer) {

@@ -1,6 +1,6 @@
 // PDF → one page of text per PDF page, with pdf.js (pdfjs-dist 5.x, the legacy build for
 // Node). pdf.js is an ES module, so it is loaded with import(); this runs inside the extraction
-// thread (extractionThread.js), never in a Jest test's module system.
+// process (extractionProcess.js), never in a Jest test's module system.
 const { ExtractionError } = require('./pages');
 
 const MAX_PAGES = 500;

@@ -1,64 +1,58 @@
-// Runs one extraction in its own worker thread (P1.6). PDF, Word and Excel parsers are large
-// programs reading files sent by strangers: in a thread, one that hangs is stopped after
-// TIMEOUT_MS, and one that runs out of memory (the heap is capped) or crashes ends only the
-// thread, not the worker process with its other jobs.
+// Runs one extraction in its own child process (P1.6; a process since P1.7). PDF, Word and
+// Excel parsers are large programs reading files sent by strangers. In a separate process:
+// - one that hangs is killed after TIMEOUT_MS;
+// - one that runs out of memory (its heap is capped at MAX_HEAP_MB) or crashes, even with a
+//   native fault, ends only that process, never the worker with its other jobs;
+// - it shares no memory with the worker.
+// P1.6 used a worker thread; under Jest, threads crashed the whole test process with a
+// segfault now and then (Node 20). A child process cannot take its parent down. Starting one
+// costs about 50 ms, small next to parsing a document.
 //
-// The thread is plain Node, outside any test runner's module system, which also lets pdf.js
+// The child is plain Node, outside any test runner's module system, which also lets pdf.js
 // (an ES module) load the way it does in production.
 const path = require('path');
-const { Worker } = require('worker_threads');
+const { fork } = require('child_process');
 const { ExtractionError } = require('./pages');
 
 const TIMEOUT_MS = 60 * 1000;
 const MAX_HEAP_MB = 512;
-const EXIT_GRACE_MS = 10 * 1000;
 
 function runExtraction(
   kind,
   buffer,
-  { timeoutMs = TIMEOUT_MS, maxHeapMb = MAX_HEAP_MB, script = 'extractionThread.js' } = {}
+  { timeoutMs = TIMEOUT_MS, maxHeapMb = MAX_HEAP_MB, script = 'extractionProcess.js' } = {}
 ) {
-  // A copy the thread can own, so the caller's buffer stays usable.
-  const data = new Uint8Array(buffer).buffer;
   return new Promise((resolve, reject) => {
-    // `script` is only replaced by tests (a thread that hangs or crashes on purpose).
-    const worker = new Worker(path.resolve(__dirname, script), {
-      workerData: { kind, data },
-      transferList: [data],
-      resourceLimits: { maxOldGenerationSizeMb: maxHeapMb, maxYoungGenerationSizeMb: 64 },
-      stdout: true, // a library's console output stays out of our logs
-      stderr: true,
+    // `script` is only replaced by tests (a process that hangs or crashes on purpose).
+    const child = fork(path.resolve(__dirname, script), [], {
+      execArgv: [`--max-old-space-size=${maxHeapMb}`], // not the parent's flags
+      serialization: 'advanced', // Buffers travel as bytes, not as JSON
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'], // a library's console output stays out of our logs
     });
-    // Read and dropped, so the thread's output never piles up in memory.
-    worker.stdout.resume();
-    worker.stderr.resume();
-    let settled = false;
-    // After answering, the thread ends by itself (its work is done). Stopping it at that very
-    // moment with terminate() crashed the whole process in testing (a segfault in Node 20
-    // while the thread was already shutting down), so it is only stopped if it is still
-    // running EXIT_GRACE_MS later. A thread that never answered is stopped at once.
-    const finish = (fn, value, answered = false) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn(value);
-      if (!answered) worker.terminate().catch(() => {});
-      else {
-        const grace = setTimeout(() => worker.terminate().catch(() => {}), EXIT_GRACE_MS);
-        grace.unref();
-        worker.once('exit', () => clearTimeout(grace));
-      }
-    };
-    const timer = setTimeout(() => finish(reject, new ExtractionError('timeout')), timeoutMs);
 
-    worker.once('message', (msg) =>
-      msg.error
-        ? finish(reject, new ExtractionError(msg.error), true)
-        : finish(resolve, msg.pages, true)
-    );
-    // Out of memory (ERR_WORKER_OUT_OF_MEMORY) or an uncaught error inside the thread.
-    worker.once('error', () => finish(reject, new ExtractionError('parser_crashed')));
-    worker.once('exit', () => finish(reject, new ExtractionError('parser_crashed')));
+    // Settled only once the process has exited, so none is left running.
+    let answer = null;
+    let failure = null;
+    const timer = setTimeout(() => {
+      failure = failure ?? 'timeout';
+      child.kill('SIGKILL');
+    }, timeoutMs);
+
+    child.once('message', (msg) => {
+      answer = msg;
+    });
+    // The process could not be started or messaged; 'exit' follows when it ends.
+    child.once('error', () => {
+      failure = failure ?? 'parser_crashed';
+      child.kill('SIGKILL');
+    });
+    child.once('exit', () => {
+      clearTimeout(timer);
+      if (answer && !answer.error) resolve(answer.pages);
+      else reject(new ExtractionError(answer?.error ?? failure ?? 'parser_crashed'));
+    });
+
+    child.send({ kind, data: buffer });
   });
 }
 
