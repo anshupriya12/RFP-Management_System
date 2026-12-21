@@ -69,6 +69,20 @@ export interface RfpSummary {
   createdAt: string;
 }
 
+export type InvitationStatus = 'queued' | 'sending' | 'sent' | 'failed' | 'responded';
+
+// One vendor's copy of the RFP (Brfp/src/services/invitationService.js).
+export interface Invitation {
+  id: number;
+  vendor: { id: number; name: string; email: string };
+  status: InvitationStatus;
+  error_code: string | null;
+  sent_at: string | null;
+}
+
+export const isSending = (i: Pick<Invitation, 'status'>) =>
+  i.status === 'queued' || i.status === 'sending';
+
 export const CATEGORIES: Category[] = [
   'technical',
   'commercial',
@@ -114,4 +128,11 @@ export const rfpApi = {
   ) => data<Rfp>(axiosInstance.post(`${base(id)}/answers`, { answers, redraft })),
   redraft: (id: number) => data<Rfp>(axiosInstance.post(`${base(id)}/redraft`, {})),
   approve: (id: number) => data<Rfp>(axiosInstance.post(`${base(id)}/approve`, {})),
+  invitations: (id: number) => data<Invitation[]>(axiosInstance.get(`${base(id)}/invitations`)),
+  // Only ids are sent: the server builds each email from the stored RFP and vendor records.
+  sendInvitations: (id: number, vendorIds: number[]) =>
+    axiosInstance.post(`${base(id)}/invitations`, { vendor_ids: vendorIds }).then((r) => ({
+      message: r.data.message as string,
+      ...(r.data.data as { queued: Invitation[]; skipped: Invitation[] }),
+    })),
 };

@@ -187,25 +187,20 @@ test('a save error shows the server message and buttons work again', async () =>
   expect(screen.getByRole('button', { name: 'Save details' })).toBeEnabled();
 });
 
-test('vendor sending appears only once the RFP is approved', async () => {
-  vi.mocked(axiosInstance.get).mockImplementation(async (url: string) =>
-    url === '/api/v1/get-all-vendors'
-      ? { data: { data: [{ id: 5, vendor_name: 'Acme', vendor_email: 'sales@acme.example' }] } }
-      : reply(rfp({ status: 'approved', approval_problems: [], open_questions: [] }))
-  );
-  vi.mocked(axiosInstance.post).mockResolvedValueOnce({
-    data: { message: 'Emails sent successfully', data: { failed: [] } },
+test('the sending panel appears only once the RFP is approved', async () => {
+  const { unmount } = renderEditor();
+  expect(await screen.findByLabelText('Title')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Send to vendors' })).not.toBeInTheDocument();
+  unmount();
+
+  vi.mocked(axiosInstance.get).mockImplementation(async (url: string) => {
+    if (url === '/api/v1/get-all-vendors') return { data: { data: [] } };
+    if (url === '/api/v1/rfps/7/invitations') return { data: { data: [] } };
+    return reply(rfp({ status: 'approved', approval_problems: [], open_questions: [] }));
   });
   renderEditor();
 
-  fireEvent.click(await screen.findByRole('checkbox', { name: /Acme/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Send Email' }));
-
-  expect(await screen.findByText('Emails sent successfully')).toBeInTheDocument();
-  expect(axiosInstance.post).toHaveBeenCalledWith('/api/v1/send-email', {
-    rfp_id: 7,
-    vendor_ids: [5],
-  });
+  expect(await screen.findByRole('heading', { name: 'Send to vendors' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Approve RFP' })).not.toBeInTheDocument();
 });
 

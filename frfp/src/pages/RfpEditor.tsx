@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import axiosInstance from '../api/axiosInstance';
 import { errorMessage } from '../api/errorMessage';
 import {
   CATEGORIES,
@@ -15,12 +14,11 @@ import {
   type Section,
 } from '../api/rfps';
 import AiLoader from '../components/ui/Loader';
+import InvitationsPanel from '../components/rfp/InvitationsPanel';
 import { useAuth } from '../auth/useAuth';
 
 // Polling interval while the AI drafts in the background.
 export const POLL_MS = 2000;
-
-type VendorOption = { id: number; vendor_name: string; vendor_email: string };
 
 const input = 'border border-gray-300 rounded px-2 py-1 text-sm';
 const card = 'bg-white rounded-xl shadow p-6 space-y-3';
@@ -53,6 +51,7 @@ function RfpEditor() {
   const [rfp, setRfp] = useState<Rfp | null>(null);
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
+  const reloadRfp = useCallback(() => setReload((n) => n + 1), []);
 
   // One action at a time; its name says which button shows progress.
   const [busy, setBusy] = useState('');
@@ -611,100 +610,12 @@ function RfpEditor() {
             </section>
           )}
 
-          {canEdit && ['approved', 'sent'].includes(rfp.status) && (
-            <SendToVendors rfpId={id} onSent={() => setReload((n) => n + 1)} />
+          {['approved', 'sent'].includes(rfp.status) && (
+            <InvitationsPanel rfpId={id} canSend={canEdit} onChange={reloadRfp} />
           )}
         </>
       )}
     </div>
-  );
-}
-
-// Vendor selection and sending; only shown once the RFP is approved.
-function SendToVendors({ rfpId, onSent }: { rfpId: number; onSent: () => void }) {
-  const [vendors, setVendors] = useState<VendorOption[] | null>(null);
-  const [selected, setSelected] = useState<Record<number, boolean>>({});
-  const [error, setError] = useState('');
-  const [result, setResult] = useState('');
-  const [sending, setSending] = useState(false);
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    axiosInstance
-      .get('/api/v1/get-all-vendors')
-      .then((res) => active && (setVendors(res.data.data || []), setError('')))
-      .catch(
-        (err) => active && setError(errorMessage(err, 'The vendor list could not be loaded.'))
-      );
-    return () => {
-      active = false;
-    };
-  }, [reload]);
-
-  const ids = (vendors ?? []).filter((v) => selected[v.id]).map((v) => v.id);
-
-  const send = async () => {
-    if (!ids.length || sending) return;
-    setSending(true);
-    setError('');
-    setResult('');
-    try {
-      // Only ids are sent: the server builds the email from the stored RFP and vendor records.
-      const res = await axiosInstance.post('/api/v1/send-email', {
-        rfp_id: rfpId,
-        vendor_ids: ids,
-      });
-      const failed: string[] = res.data.data?.failed ?? [];
-      setResult(failed.length ? `${res.data.message}: ${failed.join(', ')}` : res.data.message);
-      setSelected({});
-      onSent();
-    } catch (err) {
-      setError(errorMessage(err, 'Emails could not be sent'));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <section className={card} aria-labelledby="send-heading">
-      <h2 id="send-heading" className="text-lg font-semibold">
-        Send to vendors
-      </h2>
-      {error && (
-        <p role="alert" className="text-sm text-red-600">
-          {error}{' '}
-          {vendors === null && (
-            <button onClick={() => setReload((n) => n + 1)} className="underline">
-              Retry
-            </button>
-          )}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm text-gray-700">
-          {result}
-        </p>
-      )}
-      {vendors?.length === 0 && (
-        <p className="text-sm text-gray-500">No vendors yet. Add one on the Add Vendor page.</p>
-      )}
-      {vendors?.map((v) => (
-        <label key={v.id} className="flex items-center gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={!!selected[v.id]}
-            onChange={() => setSelected((s) => ({ ...s, [v.id]: !s[v.id] }))}
-          />
-          <span>
-            {v.vendor_name} ({v.vendor_email})
-          </span>
-        </label>
-      ))}
-      <button onClick={send} disabled={sending || ids.length === 0} className={primary}>
-        {sending ? 'Sending…' : 'Send Email'}
-      </button>
-    </section>
   );
 }
 
