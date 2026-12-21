@@ -143,11 +143,13 @@ All routes are under `/api/v1`. Every response carries an `X-Request-Id` header.
 
 **Authentication.** `POST /auth/login` with `{ email, password }` sets an httpOnly session cookie (`rfp.sid`); `POST /auth/logout` ends the session; `GET /auth/me` returns the current user. Every other route except `/health` needs that cookie (401 `UNAUTHENTICATED` without it, 403 `FORBIDDEN` for the wrong role). Every POST/PATCH must also send `X-Requested-With: XMLHttpRequest` (403 `CSRF_CHECK_FAILED` otherwise). Login answers 401 `INVALID_CREDENTIALS` for any wrong email/password, and 429 `TOO_MANY_ATTEMPTS` after 10 failures for one email in 15 minutes.
 
+Successful responses look like `{ "success": true, "message": "...", "data": ... }`.
+
 Errors always look like this (internal details are only in the server log, findable by `requestId`):
 
 `{ "success": false, "message": "vendor_ids must be positive integers", "code": "VALIDATION_ERROR", "requestId": "...", "errors": [{ "field": "vendor_ids.0", "message": "..." }] }`
 
-Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` (409), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
+Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` (409), `SESSION_EXPIRED` (410), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
 
 The endpoint list below predates the current code in places; it is rewritten in `docs/API_DOCUMENTATION.md`.
 
@@ -174,13 +176,10 @@ Error Response
 
 (ii) Create RFP Request
 
-POST `/procurement/request-proposal`
+POST `/api/v1/request-proposal`
 
-Request
-`{
-  "title": "CRM Software RFP",
-  "vendors": ["vendor@example.com"]
-}`
+Request: `{ "request": "50 laptops with 16 GB RAM, delivery in 30 days" }`
+Response: `{ "success": true, "message": "RFP generated", "data": { "id": 7, "rfp": { ... } } }`. The `rfp` values are usually text but may be lists or objects. A Gemini failure returns 502 `AI_ERROR`.
 
 (iii) Send RFP Email
 
@@ -195,16 +194,12 @@ Request
 }`
 
 `vendor_ids`: 1–50 positive integers. Unknown ids return 400 and nothing is sent.
-Response: `{ "success": true, "message": "...", "sent_vendors": [...], "message_ids": [...], "failed": [...] }`. If every send fails the status is 502.
+Response: `{ "success": true, "message": "...", "data": { "sent_vendors": [...], "message_ids": [...], "failed": [...] } }`. If every send fails: 502 `EMAIL_SEND_FAILED`, with one entry per vendor in `errors`.
 
-(iv) Vendor APIs
-Create Vendor
-POST `/vendor/create-vendor`
-
-`{
-  "name": "Vendor A",
-  "email": "vendor@example.com"
-}`
+(iv) Vendor APIs (a three-step chat, replaced by a form in P1.11)
+1. GET `/api/v1/start-chat-session` → `data: { conversation_id, step: 0 }` (valid for 10 minutes).
+2. POST `/api/v1/create-vendor` with `{ conversation_id, username }`, then `{ conversation_id, email }` → `data` is the conversation; `data.step` is the next step. A vendor email that already exists: 409 `CONFLICT`, and the conversation stays on the email step. An expired conversation: 410 `SESSION_EXPIRED`.
+3. POST `/api/v1/enter-vendor` with `{ conversation_id, description }` → 201, `data` is the new vendor.
 
 (v) Analysis APIs
 Get All Procurements

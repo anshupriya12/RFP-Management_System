@@ -61,14 +61,9 @@ A known bug gets a test that describes the **correct** behaviour, marked as expe
 - Each one has a comment naming the roadmap task that fixes it.
 - If someone fixes the bug, the test starts passing and is **reported as a failure**. The fix then has to remove the marker, so a fix can never land silently and a "fixed" bug cannot quietly come back.
 
-Currently pinned:
+Currently pinned: none. (P0.8 fixed the two quote-parsing bugs; P0.10 fixed the duplicate-email chat step and the Analysis table columns.)
 
-| Bug | Test | Fixed in |
-|---|---|---|
-| A line starting with "On " is treated as a quote header and cut | `emailParsing.test.js` | P0.8 |
-| Quote separators are tried in list order, not by position in the text | `emailParsing.test.js` | P0.8 |
-| A duplicate vendor email moves the chat to step 2 instead of re-asking | `integration/vendors.test.js` | P1.11 |
-| The Analysis table has 5 headers but 7 cells per row | `Analysis.test.tsx` | P0.10 |
+Frontend page tests (`frfp/src/pages/*.test.tsx`) mock only `axiosInstance` and cover, for every API call on the page: the loading state, the server's error message, the loader being cleared, and the button being re-enabled. Requests that must stay pending during a check use a promise the test settles itself. Use `mockRejectedValueOnce`, not `mockRejectedValue`: Vitest reports the persistent form as an unhandled rejection.
 
 ## Rules
 - Never claim a test passed unless it ran. Never weaken, skip or delete a test to get a green result.

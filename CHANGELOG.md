@@ -4,6 +4,26 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.10 — Frontend correctness
+- **No more stuck loaders:** every API call on Create Request, Analysis, Analysis detail and Vendors clears its loading state when it fails, and shows the server's message (or a plain fallback) instead of logging to the console.
+- **No double submits:** buttons are disabled while their request runs. Generate is disabled for an empty request, and Send Email until a vendor is selected.
+- **Create Request:**
+  - an AI error keeps the request text so the buyer can try again;
+  - nested AI values (lists, objects) are shown as lists and labelled items instead of crashing the page; values are always text, never HTML;
+  - template load and save errors are shown, and the modal stays open on a failed save;
+  - vendor list errors have a Retry button, and an empty list says how to add vendors.
+- **Analysis:** the table has Date and Actions headers (7 headers for 7 cells), an error state with "Try again", and an empty state.
+- **Vendors:**
+  - removed the "Aerchain" greeting;
+  - the chat closes only after the vendor is saved, then confirms it and refreshes the list; on failure it stays open with the error;
+  - a duplicate email asks for the email again; an expired chat restarts with an explanation;
+  - the list has loading, error and empty states.
+- **API response shapes (breaking for any other client):**
+  - success responses are always `{ success, message, data }`: `request-proposal` returns `data: { id, rfp }`, `send-email` returns `data: { sent_vendors, message_ids, failed }`, `enter-vendor` returns `success` and `message`, and `start-chat-session` moves its message to the top level;
+  - a duplicate vendor email is `409 CONFLICT` (was `200 success:false` with the wrong step), an expired chat session `410 SESSION_EXPIRED` (was `200 success:false`);
+  - when every email fails, `send-email` returns the standard 502 error with one `errors` entry per vendor.
+- No pinned known bugs remain: the duplicate-email and Analysis-column tests now pass normally.
+
 ### P0.9 — Login and roles
 - **No anonymous access.**
   - Every page and API route except `/health` and login needs a logged-in user.
