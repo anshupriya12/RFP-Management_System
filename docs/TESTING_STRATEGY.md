@@ -21,6 +21,7 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 - `uuid` v13 is ESM-only and Jest's module loader cannot `require()` it on Node 20, so Jest maps it to `tests/support/uuid.js` (Node's `crypto.randomUUID`). This mapping goes away when the vendor chat is replaced (P1.11).
 
 ### Backend integration tests
+- `replyScoring.test.js` runs the scoring job (`src/workers/replyAnalysis.js`) against real tables with only Gemini mocked: independent scores per reply, a score of 10, idempotency, and the `failed` status after the last retry.
 - They run against a **separate database, `rfp_test`**, in the same PostgreSQL container. `tests/support/integrationGlobalSetup.js` creates it if it is missing.
 - The harness **refuses any database whose name does not end in `_test`**, because the tests drop and recreate every table. Your development database `rfp` is never touched.
 - `tests/support/integrationEnv.js` sets `DB_*` before the app loads. dotenv never overrides variables that are already set, so a developer's `Brfp/.env` cannot point the tests at real data.
@@ -43,9 +44,6 @@ Currently pinned:
 
 | Bug | Test | Fixed in |
 |---|---|---|
-| `cosnsole.log` typo makes every AI analysis job throw | `aiAnalyzer.test.js` | P0.3 |
-| AI result is written to every reply of the RFP, not one reply | `aiAnalyzer.test.js` | P0.3 |
-| JSON mode is passed as `generationConfig`, which the SDK ignores | `aiAnalyzer.test.js` | P0.3 |
 | A line starting with "On " is treated as a quote header and cut | `emailParsing.test.js` | P0.8 |
 | Quote separators are tried in list order, not by position in the text | `emailParsing.test.js` | P0.8 |
 | A duplicate vendor email moves the chat to step 2 instead of re-asking | `integration/vendors.test.js` | P1.11 |
@@ -58,7 +56,8 @@ Currently pinned:
 - AI quality is measured with evaluation datasets (P1.12, P2.3), not with unit tests. Unit tests check the code around the model: prompts, schema validation, retries and storage.
 
 ## Not covered yet
-- The IMAP listener and the BullMQ worker run end to end. Their pure logic is tested; the I/O is reworked in P0.7 and P0.8 and tested there.
+- The IMAP connection and BullMQ itself (Redis) are not exercised. The job handlers and `processEmail` are tested with the queue mocked; the I/O is reworked in P0.7 and P0.8 and tested there.
+- A live Gemini call. Scoring is checked manually with a real API key (see `CHANGELOG.md`, P0.3).
 - Procurement and analysis API round-trips with real data (added as those endpoints are reworked).
 - Coverage thresholds. They will be added once the P0 fixes are in, so the numbers reflect code we intend to keep.
 

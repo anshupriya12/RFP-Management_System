@@ -4,6 +4,18 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.3 — AI scoring pipeline fixed (stopgap)
+- Each reply is now scored on its own. Jobs carry `reply_id` (job id `reply-<id>`, so a reply is queued at most once); the worker loads that reply instead of the RFP's latest one; the result is written `WHERE id = reply_id` instead of to every reply of the RFP.
+- Removed the `cosnsole.log` typo that made every job throw after saving.
+- JSON mode and temperature are sent in the SDK's `config` field (they were ignored as `generationConfig`). The model's reply must be `{ score: 1–10, reason: text }`, otherwise nothing is stored and the job fails. The prompt no longer forces a minimum score of 3.
+- `ai_status` moves `pending → processing → completed`, or to `failed` after the last of 3 attempts. Already scored replies are skipped (idempotent jobs). Failed jobs are kept in Redis for 7 days.
+- `email_replies.ai_score` is `DECIMAL(4,2)` (was `3,2`, which rejected a score of 10). Applied by the existing `sync({ alter: true })` at server start; existing scores are kept. Migrations replace this in P0.6.
+- Replies that reference no sent RFP are ignored instead of crashing the handler.
+- New optional `GEMINI_SCORING_MODEL` (default `models/gemini-3-flash-preview`).
+- The worker no longer prints vendor email bodies to the console.
+- Still a stopgap: the score is produced by the LLM. Deterministic, explainable evaluation replaces it in P1.9.
+- Manual check with a real key: start the stack and `npm run dev`, send an RFP to two vendor addresses you control, reply from both with different offers, and confirm on the Analysis page that each reply gets its own score and status.
+
 ### P0.2 — Test harness and CI
 - Backend: Jest unit tests (email parsing, reply-to-RFP matching, `aiAnalyzer` with Gemini mocked, API smoke tests with supertest) and integration tests against a separate `rfp_test` database that the harness refuses to run anywhere else.
 - Frontend: Vitest + Testing Library + jsdom; tests for `isValidEmail` and the Analysis page. New `typecheck` and `test` scripts; pnpm 9.15.9 pinned via `packageManager`.
