@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { act, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import axiosInstance from '../../api/axiosInstance';
 import type { Proposal } from '../../api/rfps';
 import ProposalsPanel from './ProposalsPanel';
@@ -24,6 +25,9 @@ const PROPOSAL: Proposal = {
       reject_reason: null,
       received_at: '2026-12-22T10:00:00.000Z',
       downloadable: false,
+      text_status: 'ok',
+      text_error: null,
+      page_count: 1,
     },
     {
       id: 11,
@@ -35,6 +39,9 @@ const PROPOSAL: Proposal = {
       reject_reason: null,
       received_at: '2026-12-22T10:00:00.000Z',
       downloadable: true,
+      text_status: 'ok',
+      text_error: null,
+      page_count: 3,
     },
     {
       id: 12,
@@ -46,6 +53,9 @@ const PROPOSAL: Proposal = {
       reject_reason: 'type_not_allowed',
       received_at: '2026-12-22T10:00:00.000Z',
       downloadable: false,
+      text_status: null,
+      text_error: null,
+      page_count: null,
     },
   ],
 };
@@ -65,7 +75,49 @@ test('lists each vendor’s documents: files to download, and why others were no
   ).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /setup/ })).toBeNull();
   expect(screen.getByText(/^Email text/)).toBeInTheDocument();
+  expect(screen.getByText(/Text read \(3 pages\)/)).toBeInTheDocument();
   expect(get).toHaveBeenCalledWith('/api/v1/rfps/7/proposals');
+});
+
+const withDocument = (fields: Partial<Proposal['documents'][number]>): Proposal => ({
+  ...PROPOSAL,
+  documents: [{ ...PROPOSAL.documents[1], ...fields }],
+});
+
+test('says when a file looks scanned, or why its text could not be read', async () => {
+  get.mockResolvedValueOnce({
+    data: { data: [withDocument({ text_status: 'low_text', page_count: 1 })] },
+  });
+  const { unmount } = render(<ProposalsPanel rfpId={7} />);
+  expect(await screen.findByText(/Looks scanned: .*need OCR \(1 page\)/)).toBeInTheDocument();
+  unmount();
+
+  get.mockResolvedValueOnce({
+    data: { data: [withDocument({ text_status: 'failed', text_error: 'encrypted' })] },
+  });
+  render(<ProposalsPanel rfpId={7} />);
+  expect(
+    await screen.findByText(/Text could not be read: the file is password-protected/)
+  ).toBeInTheDocument();
+});
+
+afterEach(() => vi.useRealTimers());
+
+test('while a file is being read, checks again every few seconds until it is done', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  get.mockResolvedValueOnce({ data: { data: [withDocument({ text_status: 'pending' })] } });
+  get.mockResolvedValueOnce({
+    data: { data: [withDocument({ text_status: 'ok', page_count: 2 })] },
+  });
+  render(<ProposalsPanel rfpId={7} />);
+
+  expect(await screen.findByText(/Reading text…/)).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(await screen.findByText(/Text read \(2 pages\)/)).toBeInTheDocument();
+
+  // Done: no more checks.
+  await act(() => vi.advanceTimersByTimeAsync(20000));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 });
 
 test('says when nothing has arrived yet', async () => {

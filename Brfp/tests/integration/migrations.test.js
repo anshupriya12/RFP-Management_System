@@ -80,7 +80,7 @@ beforeAll(async () => {
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
   ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
-   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'index'].forEach((m) =>
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -150,6 +150,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0006-rfp-drafting.js',
     '0007-invitation-sending.js',
     '0008-proposals-documents.js',
+    '0009-document-text.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -193,7 +194,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0008 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0009 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -367,5 +368,24 @@ describe('0005 data model v2', () => {
     await migrator.up();
     expect(await select('SELECT count(*)::int AS n FROM proposals')).toEqual([{ n: 1 }]);
     expect(await select('SELECT count(*)::int AS n FROM documents')).toEqual([{ n: 2 }]);
+  });
+
+  test('0009: documents start without a text status; undo is refused while extracted pages exist', async () => {
+    const migrator = createMigrator(db);
+    expect(await select('SELECT DISTINCT text_status, page_count FROM documents')).toEqual([{ text_status: null, page_count: null }]);
+
+    const [{ id }] = await select('SELECT min(id) AS id FROM documents');
+    await db.query(`
+      INSERT INTO document_pages (document_id, position, locator, content, char_count, "createdAt", "updatedAt")
+      VALUES (${id}, 1, 'email body', 'Offer', 5, now(), now())`);
+    await expect(db.query(`
+      INSERT INTO document_pages (document_id, position, locator, content, char_count, "createdAt", "updatedAt")
+      VALUES (${id}, 1, 'email body', 'again', 5, now(), now())`)).rejects.toMatchObject({ name: 'SequelizeUniqueConstraintError' });
+    await expect(migrator.down({ to: '0009-document-text.js' })).rejects.toThrow(/Refusing to undo 0009: document_pages has 1 row/);
+
+    await db.query('DELETE FROM document_pages');
+    await migrator.down({ to: '0009-document-text.js' });
+    expect(await tablesIn(db)).not.toContain('document_pages');
+    await migrator.up();
   });
 });

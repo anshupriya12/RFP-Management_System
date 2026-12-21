@@ -1,7 +1,7 @@
 // Proposals received for an RFP and their documents (P1.5), as shown to buyers and evaluators.
 // Read-only for now: reviewing proposals comes with P1.8.
 const ProcurementRequest = require('../models/procurementRequest');
-const { Proposal, Vendor, Document, EmailReply } = require('../models/index');
+const { Proposal, Vendor, Document, DocumentPage, EmailReply } = require('../models/index');
 const AppError = require('../utils/AppError');
 
 // What the client sees of a document: never the storage key, the hash or the email text.
@@ -16,6 +16,10 @@ function documentView(doc) {
     reject_reason: doc.reject_reason,
     received_at: doc.emailReply?.received_at ?? doc.createdAt,
     downloadable: doc.status === 'stored' && Boolean(doc.storage_key),
+    // Text extraction (P1.6): pending | ok | low_text | failed, null for rejected files.
+    text_status: doc.text_status,
+    text_error: doc.text_error,
+    page_count: doc.page_count,
   };
 }
 
@@ -60,4 +64,29 @@ async function documentForDownload(documentId) {
   return doc;
 }
 
-module.exports = { listProposals, documentForDownload };
+// The text read from a stored document (P1.6), page by page with its locator. A rejected
+// attachment has no text: 404, like its download.
+async function documentPages(documentId) {
+  const doc = await Document.findByPk(documentId, {
+    attributes: ['id', 'filename', 'source', 'status', 'text_status', 'text_error', 'page_count'],
+  });
+  if (!doc || doc.status !== 'stored') throw new AppError(404, 'NOT_FOUND', 'Document not found');
+  const pages = await DocumentPage.findAll({
+    where: { document_id: doc.id },
+    attributes: ['position', 'locator', 'content', 'char_count', 'low_text'],
+    order: [['position', 'ASC']],
+  });
+  return {
+    document: {
+      id: doc.id,
+      filename: doc.filename,
+      source: doc.source,
+      text_status: doc.text_status,
+      text_error: doc.text_error,
+      page_count: doc.page_count,
+    },
+    pages: pages.map((p) => p.get({ plain: true })),
+  };
+}
+
+module.exports = { listProposals, documentForDownload, documentPages };

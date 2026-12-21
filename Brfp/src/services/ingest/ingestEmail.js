@@ -28,6 +28,7 @@ const Document = require('../../models/Document');
 const RfpInvitation = require('../../models/RfpInvitation');
 const storage = require('../storage');
 const { queueReplyAnalysis } = require('../../queue/replyJobs');
+const { queueDocuments } = require('../../queue/documentQueue');
 const { matchInvitation } = require('./matchInvitation');
 const { checkAttachment } = require('./attachmentRules');
 const {
@@ -78,6 +79,8 @@ async function storeAttachments(attachments) {
       storage_key: stored?.key ?? null,
       status: verdict.status,
       reject_reason: verdict.reason ?? null,
+      // Stored files wait for text extraction (P1.6); rejected ones have no text to read.
+      text_status: verdict.status === 'stored' ? 'pending' : null,
     });
   }
   return documents;
@@ -141,6 +144,7 @@ async function ingestEmail(raw) {
   const body = extractReplyOnly(parsed.text || '');
 
   let reply;
+  let documentIds;
   try {
     reply = await sequelize.transaction(async (transaction) => {
       const created = await EmailReply.create(
@@ -163,7 +167,7 @@ async function ingestEmail(raw) {
       const invitation = matchStatus === 'matched' ? match.invitation : null;
       const proposalId = invitation ? await upsertProposal(invitation, transaction) : null;
       const bodyBytes = Buffer.from(body, 'utf8');
-      await Document.bulkCreate(
+      const documents = await Document.bulkCreate(
         [
           {
             source: 'email_body',
@@ -171,11 +175,13 @@ async function ingestEmail(raw) {
             size_bytes: bodyBytes.length,
             sha256: storage.sha256(bodyBytes),
             status: 'stored',
+            text_status: 'pending',
           },
           ...attachments,
         ].map((doc) => ({ ...doc, proposal_id: proposalId, email_reply_id: created.id })),
-        { transaction }
+        { transaction, returning: ['id', 'status'] }
       );
+      documentIds = documents.filter((d) => d.status === 'stored').map((d) => d.id);
 
       // A reply proves the email arrived, also when sending was uncertain (failed).
       if (invitation && ['sent', 'failed'].includes(invitation.status)) {
@@ -187,6 +193,10 @@ async function ingestEmail(raw) {
     if (err instanceof UniqueConstraintError) return 'duplicate'; // stored by a concurrent run
     throw err;
   }
+
+  // Text extraction for every stored document, also of emails that wait for the buyer: their
+  // text is ready if the buyer accepts them.
+  await queueDocuments(documentIds);
 
   const ids = {
     replyId: reply.id,

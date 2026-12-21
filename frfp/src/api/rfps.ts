@@ -94,6 +94,10 @@ export interface ProposalDocument {
   reject_reason: string | null;
   received_at: string;
   downloadable: boolean;
+  // Text extraction (P1.6); null for rejected files.
+  text_status: 'pending' | 'ok' | 'low_text' | 'failed' | null;
+  text_error: string | null;
+  page_count: number | null;
 }
 
 export interface Proposal {

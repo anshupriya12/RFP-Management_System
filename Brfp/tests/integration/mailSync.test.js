@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 
 jest.mock('../../src/queue/emailQueue', () => ({ add: jest.fn() }));
+// Text extraction has its own tests (documentProcess.test.js); here only the queueing call.
+jest.mock('../../src/queue/documentQueue', () => ({ queueDocuments: jest.fn(async () => {}) }));
 jest.mock('../../src/utils/logger', () => {
   const log = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   log.child = () => log;

@@ -4,6 +4,7 @@ const { aiConfig } = require('../ai/config');
 const { processReplyJob, handleFailedJob } = require('./replyAnalysis');
 const { processDraftJob, handleFailedDraftJob } = require('./rfpDrafting');
 const { processInvitationJob, handleFailedInvitationJob } = require('./sendInvitation');
+const { processDocumentJob, handleFailedDocumentJob } = require('./documentProcess');
 const { mailConfig } = require('../config/env');
 const logger = require('../utils/logger').child({ module: 'worker' });
 
@@ -63,4 +64,17 @@ function createInvitationWorker({ concurrency = 2 } = {}) {
   return worker;
 }
 
-module.exports = { createWorker, createDraftWorker, createInvitationWorker };
+// Reads the text of received documents (P1.6). No AI calls, so no limiter: each job parses in
+// its own thread (up to 512 MB), and the concurrency bounds how many run at once.
+function createDocumentWorker({ concurrency = 2 } = {}) {
+  const worker = new Worker('document-process', processDocumentJob, { connection, concurrency });
+  worker.on('failed', (job, err) => {
+    handleFailedDocumentJob(job, err).catch((e) =>
+      logger.error({ err: e, jobId: job?.id }, 'Could not record document failure')
+    );
+  });
+  worker.on('error', (err) => logger.error({ err }, 'Document worker error'));
+  return worker;
+}
+
+module.exports = { createWorker, createDraftWorker, createInvitationWorker, createDocumentWorker };

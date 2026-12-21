@@ -34,8 +34,13 @@ const Document = sequelize.define(
     sha256: { type: DataTypes.STRING(64), allowNull: false },
     storage_key: { type: DataTypes.TEXT, allowNull: true },
     status: { type: DataTypes.ENUM('stored', 'rejected'), allowNull: false },
-    // type_not_allowed | type_mismatch | too_large | empty | too_many_files
+    // type_not_allowed | type_mismatch | macros_not_allowed | too_large | empty | too_many_files
     reject_reason: { type: DataTypes.STRING, allowNull: true },
+    // Text extraction (P1.6, workers/documentProcess.js): null for rejected files and until
+    // queued; pending → ok | low_text (some pages look scanned) | failed (with text_error).
+    text_status: { type: DataTypes.ENUM('pending', 'ok', 'low_text', 'failed'), allowNull: true },
+    text_error: { type: DataTypes.STRING, allowNull: true },
+    page_count: { type: DataTypes.INTEGER, allowNull: true },
   },
   {
     tableName: 'documents',

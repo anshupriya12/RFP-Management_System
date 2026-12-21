@@ -12,6 +12,7 @@ const AiCall = require('./AiCall');
 const AuditLog = require('./AuditLog');
 const Proposal = require('./Proposal');
 const Document = require('./Document');
+const DocumentPage = require('./DocumentPage');
 
 ProcurementRequest.hasMany(EmailReply, {
   foreignKey: 'procurement_request_id',
@@ -50,6 +51,8 @@ Proposal.hasMany(Document, { foreignKey: 'proposal_id', as: 'documents', ...quer
 Document.belongsTo(Proposal, { foreignKey: 'proposal_id', as: 'proposal', ...query });
 EmailReply.hasMany(Document, { foreignKey: 'email_reply_id', as: 'documents', ...query });
 Document.belongsTo(EmailReply, { foreignKey: 'email_reply_id', as: 'emailReply', ...query });
+Document.hasMany(DocumentPage, { foreignKey: 'document_id', as: 'pages', ...query });
+DocumentPage.belongsTo(Document, { foreignKey: 'document_id', as: 'document', ...query });
 
 AuditLog.belongsTo(User, { foreignKey: 'actor_user_id', as: 'actor', ...query });
 
@@ -65,4 +68,5 @@ module.exports = {
   AuditLog,
   Proposal,
   Document,
+  DocumentPage,
 };

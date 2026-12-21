@@ -14,8 +14,9 @@ const EOCD = 0x06054b50; // end of central directory
 const CENTRAL_ENTRY = 0x02014b50;
 const MAX_ENTRIES = 10000;
 
-// Names of the entries in a ZIP archive, or null if the archive is not readable.
-function zipEntryNames(buf) {
+// Entries of a ZIP archive as { name, size } (size: unpacked, as the index claims), or null if
+// the archive is not readable.
+function zipEntries(buf) {
   const minEocd = Math.max(0, buf.length - 22 - 0xffff); // the EOCD comment is at most 64 KB
   let eocd = -1;
   for (let i = buf.length - 22; i >= minEocd; i--) {
@@ -30,7 +31,7 @@ function zipEntryNames(buf) {
   const offset = buf.readUInt32LE(eocd + 16);
   if (offset === 0xffffffff || count === 0xffff || count > MAX_ENTRIES) return null; // ZIP64: not supported
 
-  const names = [];
+  const entries = [];
   let pos = offset;
   for (let n = 0; n < count; n++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== CENTRAL_ENTRY) return null;
@@ -38,11 +39,13 @@ function zipEntryNames(buf) {
     const extraLength = buf.readUInt16LE(pos + 30);
     const commentLength = buf.readUInt16LE(pos + 32);
     if (pos + 46 + nameLength > buf.length) return null;
-    names.push(buf.toString('utf8', pos + 46, pos + 46 + nameLength));
+    entries.push({ name: buf.toString('utf8', pos + 46, pos + 46 + nameLength), size: buf.readUInt32LE(pos + 24) });
     pos += 46 + nameLength + extraLength + commentLength;
   }
-  return names;
+  return entries;
 }
+
+const zipEntryNames = (buf) => zipEntries(buf)?.map((e) => e.name) ?? null;
 
 function zipKind(buf) {
   const names = zipEntryNames(buf);
@@ -77,4 +80,4 @@ function detectFileType(buf) {
   return null;
 }
 
-module.exports = { detectFileType, zipEntryNames };
+module.exports = { detectFileType, zipEntryNames, zipEntries };

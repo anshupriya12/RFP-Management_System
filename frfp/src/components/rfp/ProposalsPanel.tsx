@@ -15,6 +15,49 @@ const REJECT_REASONS: Record<string, string> = {
   too_many_files: 'the email had too many attachments',
 };
 
+// Why a document's text could not be read (codes from Brfp/src/services/documents/pages.js).
+const TEXT_ERRORS: Record<string, string> = {
+  encrypted: 'the file is password-protected',
+  unreadable: 'the file is damaged or not readable',
+  too_many_pages: 'it has more than 500 pages',
+  too_large_unpacked: 'it is too large once unpacked',
+  timeout: 'reading it took too long',
+  parser_crashed: 'reading it failed',
+  checksum_mismatch: 'the stored file has changed',
+  file_missing: 'the stored file is missing',
+  processing_failed: 'reading it failed repeatedly',
+};
+
+// How often the list is checked again while a document is still being read.
+const TEXT_POLL_MS = 5000;
+
+const pages = (n: number | null) => (n === 1 ? '1 page' : `${n ?? 0} pages`);
+
+function TextStatus({ doc }: { doc: ProposalDocument }) {
+  switch (doc.text_status) {
+    case 'pending':
+      return <span className="text-gray-500"> · Reading text…</span>;
+    case 'ok':
+      return <span className="text-green-700"> · Text read ({pages(doc.page_count)})</span>;
+    case 'low_text':
+      return (
+        <span className="text-amber-700">
+          {' '}
+          · Looks scanned: some pages have no text and need OCR ({pages(doc.page_count)})
+        </span>
+      );
+    case 'failed':
+      return (
+        <span className="text-red-600">
+          {' '}
+          · Text could not be read: {TEXT_ERRORS[doc.text_error ?? ''] ?? 'reading it failed'}
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -45,12 +88,13 @@ function DocumentRow({ doc }: { doc: ProposalDocument }) {
         name
       )}{' '}
       <span className="text-gray-500">({size(doc.size_bytes)})</span>
+      <TextStatus doc={doc} />
     </li>
   );
 }
 
-// Proposals received by email (P1.5): one per vendor, with every document they sent.
-// Read-only; reviewing proposals comes later.
+// Proposals received by email (P1.5): one per vendor, with every document they sent, and
+// whether each file's text was read (P1.6). Read-only; reviewing proposals comes later.
 function ProposalsPanel({ rfpId }: { rfpId: number }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const [error, setError] = useState('');
@@ -59,13 +103,23 @@ function ProposalsPanel({ rfpId }: { rfpId: number }) {
 
   useEffect(() => {
     let active = true;
+    let poll: ReturnType<typeof setTimeout> | undefined;
     rfpApi
       .proposals(rfpId)
-      .then((next) => active && (setProposals(next), setError('')))
+      .then((next) => {
+        if (!active) return;
+        setProposals(next);
+        setError('');
+        // While a document is still being read, check again shortly.
+        if (next.some((p) => p.documents.some((d) => d.text_status === 'pending'))) {
+          poll = setTimeout(() => setReload((n) => n + 1), TEXT_POLL_MS);
+        }
+      })
       .catch((err) => active && setError(errorMessage(err, 'The proposals could not be loaded.')))
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
+      clearTimeout(poll);
     };
   }, [rfpId, reload]);
 

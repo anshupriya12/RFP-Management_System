@@ -1,6 +1,6 @@
 const { pipeline } = require('stream');
 const storage = require('../services/storage');
-const { documentForDownload } = require('../services/proposalService');
+const { documentForDownload, documentPages } = require('../services/proposalService');
 
 // Sends a stored vendor file. Always as a download ("attachment"), never shown in the page:
 // the file comes from outside, and nosniff (helmet) stops the browser guessing another type.
@@ -24,4 +24,9 @@ const download = async (req, res) => {
   });
 };
 
-module.exports = { download };
+// The text extracted from a document (P1.6), for checking what the system read.
+const pages = async (req, res) => {
+  res.json({ success: true, message: 'Document text', data: await documentPages(req.params.id) });
+};
+
+module.exports = { download, pages };
