@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { errorMessage } from '../../api/errorMessage';
 import { documentDownloadUrl, rfpApi, type Proposal, type ProposalDocument } from '../../api/rfps';
 
@@ -74,6 +75,7 @@ function ExtractionLine({ proposal }: { proposal: Proposal }) {
   }
   if (!s) return null;
   const toCheck = s.quote_not_found + s.inconsistent + s.conflicting;
+  const reviewable = proposal.status === 'needs_review' || proposal.status === 'verified';
   return (
     <p className="text-sm">
       Extracted {s.total} values:{' '}
@@ -82,6 +84,15 @@ function ExtractionLine({ proposal }: { proposal: Proposal }) {
       </span>
       {toCheck > 0 && <span className="text-amber-700">, {toCheck} to check</span>}
       {s.missing > 0 && <span className="text-gray-500">, {s.missing} not stated</span>}.
+      {proposal.status === 'verified' && <span className="text-blue-700"> Review complete.</span>}
+      {reviewable && (
+        <>
+          {' '}
+          <Link to={`/proposals/${proposal.id}/review`} className="text-blue-700 underline">
+            {proposal.status === 'verified' ? 'See the review' : 'Review values'}
+          </Link>
+        </>
+      )}
     </p>
   );
 }

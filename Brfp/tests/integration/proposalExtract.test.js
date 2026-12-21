@@ -460,6 +460,9 @@ describe('API', () => {
       unit: 'USD',
       verification: 'verified',
       verification_note: null,
+      ai: null, // set by review (P1.8)
+      review: null,
+      updated_at: expect.any(String),
       evidence: {
         document_id: quote.id,
         filename: 'quote.pdf',

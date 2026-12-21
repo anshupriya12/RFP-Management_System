@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { act, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import axiosInstance from '../../api/axiosInstance';
 import type { Proposal } from '../../api/rfps';
@@ -8,6 +10,8 @@ import ProposalsPanel from './ProposalsPanel';
 vi.mock('../../api/axiosInstance', () => ({ default: { get: vi.fn() } }));
 
 const get = vi.mocked(axiosInstance.get);
+// The panel links to the review page (P1.8), so it needs a router.
+const renderPanel = (ui: ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 const PROPOSAL: Proposal = {
   id: 1,
@@ -65,7 +69,7 @@ beforeEach(() => get.mockReset());
 
 test('lists each vendor’s documents: files to download, and why others were not kept', async () => {
   get.mockResolvedValue({ data: { data: [PROPOSAL] } });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
 
   const link = await screen.findByRole('link', { name: 'quote.pdf' });
   expect(link.getAttribute('href')).toMatch(/\/api\/v1\/documents\/11\/download$/);
@@ -89,14 +93,14 @@ test('says when a file looks scanned, or why its text could not be read', async 
   get.mockResolvedValueOnce({
     data: { data: [withDocument({ text_status: 'low_text', page_count: 1 })] },
   });
-  const { unmount } = render(<ProposalsPanel rfpId={7} />);
+  const { unmount } = renderPanel(<ProposalsPanel rfpId={7} />);
   expect(await screen.findByText(/Looks scanned: .*need OCR \(1 page\)/)).toBeInTheDocument();
   unmount();
 
   get.mockResolvedValueOnce({
     data: { data: [withDocument({ text_status: 'failed', text_error: 'encrypted' })] },
   });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
   expect(
     await screen.findByText(/Text could not be read: the file is password-protected/)
   ).toBeInTheDocument();
@@ -110,7 +114,7 @@ test('while a file is being read, checks again every few seconds until it is don
   get.mockResolvedValueOnce({
     data: { data: [withDocument({ text_status: 'ok', page_count: 2 })] },
   });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
 
   expect(await screen.findByText(/Reading text…/)).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -123,7 +127,7 @@ test('while a file is being read, checks again every few seconds until it is don
 
 test('says when nothing has arrived yet', async () => {
   get.mockResolvedValue({ data: { data: [] } });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
   expect(await screen.findByText(/No proposals yet/)).toBeInTheDocument();
 });
 
@@ -133,7 +137,7 @@ test('shows a failure, and Refresh loads again', async () => {
     response: { data: { message: 'RFP not found' } },
   });
   get.mockResolvedValueOnce({ data: { data: [PROPOSAL] } });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
 
   expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded|RFP not found/);
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -157,17 +161,40 @@ test('shows what the extraction found, and checks again while a proposal is bein
   get.mockResolvedValueOnce({
     data: { data: [{ ...PROPOSAL, status: 'needs_review', extraction: summary }] },
   });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
 
   expect(await screen.findByText(/Extracting prices and terms/)).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(await screen.findByText(/Extracted 14 values/)).toHaveTextContent(
-    'Extracted 14 values: 9 verified, 2 to check, 3 not stated.'
+    'Extracted 14 values: 9 verified, 2 to check, 3 not stated. Review values'
   );
+  expect(screen.getByRole('link', { name: 'Review values' })).toHaveAttribute(
+    'href',
+    '/proposals/1/review'
+  );
+});
+
+test('a reviewed proposal says so and links to its review', async () => {
+  const summary = {
+    total: 3,
+    verified: 1,
+    quote_not_found: 0,
+    inconsistent: 0,
+    conflicting: 0,
+    missing: 0,
+    human_verified: 1,
+    human_edited: 1,
+  };
+  get.mockResolvedValueOnce({
+    data: { data: [{ ...PROPOSAL, status: 'verified', extraction: summary }] },
+  });
+  renderPanel(<ProposalsPanel rfpId={7} />);
+  expect(await screen.findByText(/Review complete/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'See the review' })).toBeInTheDocument();
 });
 
 test('says when the extraction failed', async () => {
   get.mockResolvedValueOnce({ data: { data: [{ ...PROPOSAL, status: 'failed' }] } });
-  render(<ProposalsPanel rfpId={7} />);
+  renderPanel(<ProposalsPanel rfpId={7} />);
   expect(await screen.findByText(/could not be extracted\.$/)).toBeInTheDocument();
 });

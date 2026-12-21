@@ -5,7 +5,9 @@ const { sequelize } = require('../config/db');
 // the locator inside it ("page 4", "Prices!A1:C200") and the vendor's words. `verification` is
 // computed by code (services/extraction/verify.js), never by the model:
 // verified | quote_not_found | inconsistent | missing; conflicting is reserved for a later
-// prompt; human_verified / human_edited are set in review (P1.8).
+// prompt; human_verified / human_edited are set in review (P1.8, services/extraction/review.js).
+// After a review, value / unit / verification are the reviewed result; ai_value / ai_unit /
+// ai_verification keep what the AI and code produced (null until a person changes the field).
 // field_key: a commercial or terms field (total_price, delivery_days…), line_item (item_index
 // is its row), or requirement (requirement_id says which; item_index is its position).
 const ExtractedField = sequelize.define(
@@ -59,6 +61,21 @@ const ExtractedField = sequelize.define(
       allowNull: false,
     },
     verification_note: { type: DataTypes.STRING, allowNull: true },
+    ai_value: { type: DataTypes.JSONB, allowNull: true },
+    ai_unit: { type: DataTypes.STRING, allowNull: true },
+    ai_verification: {
+      type: DataTypes.ENUM('verified', 'quote_not_found', 'inconsistent', 'conflicting', 'missing'),
+      allowNull: true,
+    },
+    reviewed_by_user_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: 'users', key: 'id' },
+      onDelete: 'SET NULL',
+      onUpdate: 'CASCADE',
+    },
+    reviewed_at: { type: DataTypes.DATE, allowNull: true },
+    review_note: { type: DataTypes.STRING(500), allowNull: true },
   },
   {
     tableName: 'extracted_fields',

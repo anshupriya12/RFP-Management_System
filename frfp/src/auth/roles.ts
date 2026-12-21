@@ -15,6 +15,7 @@ export const PAGE_ROLES: Record<string, Role[]> = {
   '/analysis': ['buyer', 'evaluator'],
   // Not a start page (it needs an RFP id), so it comes last: homeFor() picks the first match.
   '/rfps': ['buyer', 'evaluator'], // the editor; evaluators see it read-only
+  '/proposals': ['buyer', 'evaluator'], // reviewing a proposal's extracted values (P1.8)
 };
 
 export function canOpen(user: User, path: string): boolean {

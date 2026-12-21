@@ -13,6 +13,7 @@ const RfpEditor = lazy(() => import('../pages/RfpEditor'));
 const RfpPrint = lazy(() => import('../pages/RfpPrint'));
 const Analysis = lazy(() => import('../pages/Analysis'));
 const DetailAnalysis = lazy(() => import('../pages/DetailAnalysis'));
+const ProposalReview = lazy(() => import('../pages/ProposalReview'));
 
 export const routes = [
   {
@@ -64,6 +65,14 @@ export const routes = [
         element: (
           <RequirePage path="/analysis">
             <Analysis />
+          </RequirePage>
+        ),
+      },
+      {
+        path: 'proposals/:id/review',
+        element: (
+          <RequirePage path="/proposals">
+            <ProposalReview />
           </RequirePage>
         ),
       },

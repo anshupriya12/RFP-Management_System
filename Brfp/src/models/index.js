@@ -59,6 +59,7 @@ Proposal.hasMany(ProposalExtraction, { foreignKey: 'proposal_id', as: 'extractio
 ProposalExtraction.belongsTo(Proposal, { foreignKey: 'proposal_id', as: 'proposal', ...query });
 ProposalExtraction.hasMany(ExtractedField, { foreignKey: 'extraction_id', as: 'fields', ...query });
 ExtractedField.belongsTo(ProposalExtraction, { foreignKey: 'extraction_id', as: 'extraction', ...query });
+ExtractedField.belongsTo(User, { foreignKey: 'reviewed_by_user_id', as: 'reviewer', ...query });
 ExtractedField.belongsTo(Document, { foreignKey: 'evidence_document_id', as: 'evidenceDocument', ...query });
 ExtractedField.belongsTo(RfpRequirement, { foreignKey: 'requirement_id', as: 'requirement', ...query });
 

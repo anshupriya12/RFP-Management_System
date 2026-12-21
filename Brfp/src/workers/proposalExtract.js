@@ -22,6 +22,8 @@ const { generate, linkCalls, AiError } = require('../ai/client');
 const { extractProposal } = require('../ai/prompts');
 const { aiConfig } = require('../ai/config');
 const { verifyExtraction, summarize } = require('../services/extraction/verify');
+const { carryOverReviews } = require('../services/extraction/reviewRules');
+const { audit } = require('../services/auditService');
 const logger = require('../utils/logger').child({ module: 'proposal-extract' });
 
 // About 100k tokens. A larger proposal fails visibly instead of being cut: a cut could drop the
@@ -155,16 +157,47 @@ async function processExtractionJob(job) {
     throw err; // temporary: retried by the queue
   }
 
-  const rows = verifyExtraction(result.data, { pages, requirements });
+  const verified = verifyExtraction(result.data, { pages, requirements });
+  let carried = 0;
   const extraction = await sequelize.transaction(async (transaction) => {
+    // People's reviews of the previous run are kept where the AI found the same thing (P1.8).
+    const previous = await ProposalExtraction.findOne({
+      where: { proposal_id: proposalId, status: 'succeeded' },
+      order: [['id', 'DESC']],
+      attributes: ['id'],
+      transaction,
+    });
+    const reviewed = previous
+      ? await ExtractedField.findAll({
+          where: {
+            extraction_id: previous.id,
+            verification: ['human_verified', 'human_edited'],
+          },
+          transaction,
+        })
+      : [];
+    const carriedOver = carryOverReviews(verified, reviewed);
+    carried = carriedOver.carried;
+
     const run = await ProposalExtraction.create(
       { proposal_id: proposalId, status: 'succeeded', ...meta },
       { transaction }
     );
     await ExtractedField.bulkCreate(
-      rows.map((r) => ({ ...r, extraction_id: run.id, proposal_id: proposalId })),
+      carriedOver.rows.map((r) => ({ ...r, extraction_id: run.id, proposal_id: proposalId })),
       { transaction }
     );
+    if (carried) {
+      await audit(
+        {
+          actor: null,
+          action: 'extraction.reviews_carried_over',
+          entity: { type: 'proposal_extraction', id: run.id },
+          after: { from_extraction_id: previous.id, fields: carried },
+        },
+        { transaction }
+      );
+    }
     await finishProposal(proposalId, 'needs_review', transaction);
     return run;
   });
@@ -176,7 +209,8 @@ async function processExtractionJob(job) {
       extractionId: extraction.id,
       pages: pages.length,
       inputChars,
-      ...summarize(rows),
+      reviewsCarriedOver: carried,
+      ...summarize(verified),
     },
     'Proposal extracted'
   );

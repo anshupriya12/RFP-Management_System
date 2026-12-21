@@ -12,6 +12,7 @@ const {
   ExtractedField,
   Document,
   RfpRequirement,
+  User,
 } = require('../../models/index');
 const { queueExtraction } = require('../../queue/extractionQueue');
 const { summarize } = require('./verify');
@@ -88,6 +89,18 @@ function fieldView(f) {
     unit: f.unit,
     verification: f.verification,
     verification_note: f.verification_note,
+    // What the AI and code produced, once a person changed the field (P1.8).
+    ai: f.ai_verification
+      ? { value: f.ai_value, unit: f.ai_unit, verification: f.ai_verification }
+      : null,
+    review: f.reviewed_at
+      ? {
+          by: f.reviewer ? { id: f.reviewer.id, name: f.reviewer.name } : null,
+          at: f.reviewed_at,
+          note: f.review_note,
+        }
+      : null,
+    updated_at: f.updatedAt, // sent back with a review, to detect a concurrent change
     evidence: f.evidence_quote
       ? {
           document_id: f.evidence_document_id,
@@ -130,6 +143,7 @@ async function getExtraction(proposalId) {
             as: 'requirement',
             attributes: ['id', 'description', 'is_mandatory'],
           },
+          { model: User, as: 'reviewer', attributes: ['id', 'name'] },
         ],
         order: [['id', 'ASC']],
       })

@@ -152,6 +152,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0008-proposals-documents.js',
     '0009-document-text.js',
     '0010-proposal-extraction.js',
+    '0011-field-review.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -195,7 +196,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0010 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0011 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -402,5 +403,25 @@ describe('0005 data model v2', () => {
     await migrator.down({ to: '0010-proposal-extraction.js' });
     expect(await tablesIn(db)).not.toContain('extracted_fields');
     await migrator.up();
+  });
+
+  test('0011: undo is refused once a field has been reviewed', async () => {
+    const migrator = createMigrator(db);
+    const [{ id }] = await select('SELECT min(id) AS id FROM proposals');
+    const [{ id: runId }] = await select(`
+      INSERT INTO proposal_extractions (proposal_id, status, prompt_id, prompt_version, model, input_hash, page_count, input_chars, "createdAt", "updatedAt")
+      VALUES (${id}, 'succeeded', 'extract_proposal', 'v1', 'm', '${'b'.repeat(64)}', 1, 10, now(), now()) RETURNING id`);
+    await db.query(`
+      INSERT INTO extracted_fields (extraction_id, proposal_id, field_key, value, verification, ai_value, ai_verification, reviewed_at, "createdAt", "updatedAt")
+      VALUES (${runId}, ${id}, 'total_price', '900', 'human_edited', '950', 'inconsistent', now(), now(), now())`);
+    await expect(migrator.down({ to: '0011-field-review.js' })).rejects.toThrow(/Refusing to undo 0011: 1 extracted field\(s\) have been reviewed/);
+
+    await db.query('UPDATE extracted_fields SET reviewed_at = NULL');
+    await migrator.down({ to: '0011-field-review.js' });
+    const [{ n }] = await select(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'extracted_fields' AND column_name = 'ai_value'`);
+    expect(n).toBe(0);
+    expect(await select('SELECT count(*)::int AS n FROM extracted_fields')).toEqual([{ n: 1 }]);
+    await migrator.up();
+    await db.query('DELETE FROM proposal_extractions');
   });
 });
