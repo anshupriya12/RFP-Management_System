@@ -16,7 +16,8 @@
     "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx,json,css,md}\"",
     "db:migrate": "node scripts/migrate.js up",
     "db:migrate:undo": "node scripts/migrate.js down",
-    "db:status": "node scripts/migrate.js status"
+    "db:status": "node scripts/migrate.js status",
+    "user:create": "node scripts/createUser.js"
   },
   "keywords": [],
   "author": "",
@@ -25,9 +26,12 @@
   "dependencies": {
     "@google/genai": "^1.37.0",
     "bullmq": "^5.66.6",
+    "connect-pg-simple": "^10.0.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "express-session": "^1.19.0",
     "helmet": "^8.3.1",
     "imap": "^0.8.19",
     "ioredis": "^5.9.2",

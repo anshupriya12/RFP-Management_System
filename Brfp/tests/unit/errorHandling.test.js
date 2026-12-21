@@ -1,6 +1,8 @@
 // Central error handling, validation and request logging, through the real Express app.
 // Models and external services are mocked; the logger writes to memory so tests can read it.
 
+jest.mock('../../src/config/session', () => require('../support/fakeSession'));
+jest.mock('../../src/models/User', () => require('../support/unitUsers').UserModelMock);
 jest.mock('../../src/utils/logger', () => {
   const pino = require('pino');
   const lines = [];
@@ -13,10 +15,16 @@ jest.mock('../../src/services/geminiService', () => ({ generateProcurementJSON: 
 jest.mock('../../src/models/vendorModel', () => ({ findAll: jest.fn(), findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/models/templateModal', () => ({ findOne: jest.fn(), create: jest.fn() }));
+// The models are plain mocks here, so the associations between them are skipped.
+jest.mock('../../src/models/index', () => ({}));
 jest.mock('../../src/models/procurementRequest', () => ({ findAll: jest.fn(), findByPk: jest.fn(), create: jest.fn() }));
 
 const request = require('supertest');
 const app = require('../../src/app');
+const { as } = require('../support/unitUsers');
+
+// Requests as a logged-in buyer (the role that may use every route tested here).
+const buyer = as('buyer', request, app);
 const logger = require('../../src/utils/logger');
 const Vendor = require('../../src/models/vendorModel');
 const Template = require('../../src/models/templateModal');
@@ -34,7 +42,7 @@ describe('internal errors', () => {
   test('return a generic 500 with a request id, and log the details instead', async () => {
     Vendor.findAll.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.5:5432'));
 
-    const res = await request(app).get('/api/v1/get-all-vendors');
+    const res = await buyer.get('/api/v1/get-all-vendors');
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({
@@ -60,13 +68,13 @@ describe('internal errors', () => {
 
 describe('framework errors', () => {
   test('unknown routes return JSON 404', async () => {
-    const res = await request(app).get('/api/v1/does-not-exist');
+    const res = await buyer.get('/api/v1/does-not-exist');
     expect(res.status).toBe(404);
     expect(res.body).toMatchObject({ success: false, code: 'NOT_FOUND' });
   });
 
   test('malformed JSON returns 400 INVALID_JSON', async () => {
-    const res = await request(app)
+    const res = await buyer
       .post('/api/v1/send-email')
       .set('Content-Type', 'application/json')
       .send('{"rfp_id": 1,');
@@ -75,7 +83,7 @@ describe('framework errors', () => {
   });
 
   test('an oversized body returns 413 with CORS headers, so the browser can read it', async () => {
-    const res = await request(app)
+    const res = await buyer
       .post('/api/v1/request-proposal')
       .set('Origin', 'http://localhost:5173')
       .set('Content-Type', 'application/json')
@@ -101,7 +109,7 @@ describe('validation on every route that takes input', () => {
     ['post', '/api/v1/create-vendor', { conversation_id: UUID, email: 'nope' }, 'email'],
     ['post', '/api/v1/enter-vendor', { conversation_id: UUID }, 'description'],
   ])('%s %s %j → 400 on %s', async (method, url, body, field) => {
-    const res = await request(app)[method](url).send(body);
+    const res = await buyer[method](url).send(body);
 
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
@@ -110,7 +118,7 @@ describe('validation on every route that takes input', () => {
   });
 
   test('a bad id no longer reaches the database', async () => {
-    await request(app).get('/api/v1/get-procurements/abc');
+    await buyer.get('/api/v1/get-procurements/abc');
     expect(ProcurementRequest.findAll).not.toHaveBeenCalled();
   });
 });
@@ -123,7 +131,7 @@ describe('AI failures while drafting an RFP', () => {
   test('a Gemini error returns 502 AI_ERROR without the provider message', async () => {
     generateProcurementJSON.mockRejectedValue(new Error('API key not valid: AIza-internal-detail'));
 
-    const res = await request(app).post('/api/v1/request-proposal').send({ request: '50 laptops' });
+    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
 
     expect(res.status).toBe(502);
     expect(res.body).toMatchObject({ success: false, code: 'AI_ERROR' });
@@ -134,7 +142,7 @@ describe('AI failures while drafting an RFP', () => {
   test('invalid AI JSON returns 502 and the AI text is not logged', async () => {
     generateProcurementJSON.mockResolvedValue(`Sure! Here is your RFP: ${SECRET}`);
 
-    const res = await request(app).post('/api/v1/request-proposal').send({ request: '50 laptops' });
+    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
 
     expect(res.status).toBe(502);
     expect(res.body).toMatchObject({ code: 'AI_ERROR', message: 'The AI returned an invalid RFP. Please try again.' });
@@ -147,12 +155,12 @@ describe('what the logs never contain', () => {
   test('request bodies, cookies and authorization headers', async () => {
     Vendor.findAll.mockRejectedValue(new Error('boom'));
 
-    await request(app)
+    await buyer
       .post('/api/v1/send-email')
       .set('Cookie', `session=${SECRET}`)
       .set('Authorization', `Bearer ${SECRET}`)
       .send({ rfp_id: 'x', note: SECRET });
-    await request(app).get('/api/v1/get-all-vendors').set('Cookie', `session=${SECRET}`);
+    await buyer.get('/api/v1/get-all-vendors').set('Cookie', `session=${SECRET}`);
 
     expect(logger.lines.length).toBeGreaterThan(0);
     expect(logText()).not.toContain(SECRET);

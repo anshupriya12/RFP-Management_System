@@ -21,6 +21,7 @@ runProcess({
         name: 'http server',
         close: () => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
       },
+      { name: 'session store', close: () => require('./config/session').closeSessionStore() },
     ];
   },
 });

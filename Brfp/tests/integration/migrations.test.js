@@ -73,7 +73,7 @@ beforeAll(async () => {
   await recreateDatabases([SYNC_DB, MIGRATED_DB, PARTIAL_DB]);
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
-  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'procurementRequest', 'templateModal', 'index'].forEach((m) =>
+  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -129,6 +129,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0001-baseline.js',
     '0002-index-email-replies-procurement-request-id.js',
     '0003-reliable-mail-ingestion.js',
+    '0004-users-and-sessions.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -142,10 +143,26 @@ test('undoing 0003 is refused once replies carry real Message-IDs', async () => 
   const migrator = createMigrator(syncDb);
   await syncDb.query(`UPDATE email_replies SET message_id = 'real-1@vendor.example' WHERE id = (SELECT min(id) FROM email_replies)`);
 
-  await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0003: 1 reply\(ies\) have a real Message-ID/);
+  // Reverts 0004 (no users yet), then stops at 0003.
+  await expect(migrator.down({ to: '0003-reliable-mail-ingestion.js' })).rejects.toThrow(
+    /Refusing to undo 0003: 1 reply\(ies\) have a real Message-ID/
+  );
   expect((await migrator.executed()).map((m) => m.name)).toContain('0003-reliable-mail-ingestion.js');
 
   await syncDb.query(`UPDATE email_replies SET message_id = 'legacy:' || id`);
+  await migrator.up();
+});
+
+test('undoing 0004 is refused while user accounts exist', async () => {
+  const migrator = createMigrator(syncDb);
+  await syncDb.query(
+    `INSERT INTO users (email, name, role, password_hash, "createdAt", "updatedAt") VALUES ('a@x.example', 'A', 'admin', 'x', now(), now())`
+  );
+
+  await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0004: users has 1 row/);
+  expect((await migrator.executed()).map((m) => m.name)).toContain('0004-users-and-sessions.js');
+
+  await syncDb.query('DELETE FROM users');
 });
 
 test('undoing the baseline is refused while tables hold data', async () => {
@@ -154,7 +171,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0003 and 0002 were undone before the baseline refused; up() puts them back.
+  // 0004, 0003 and 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));

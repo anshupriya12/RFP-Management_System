@@ -1,20 +1,36 @@
 import { useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../auth/useAuth';
+import { canOpen, homeFor } from '../../auth/roles';
+
+const ALL_ITEMS = [
+  { item: 'Add Vendor', path: '/' },
+  { item: 'Create Request', path: '/create-request' },
+  { item: 'Analysis', path: '/analysis' },
+];
 
 function Navbar() {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const [selectedItem, setSelectedItem] = useState<string>('Dashboard');
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  const navItems = [
-    { item: 'Add Vendor', path: '/' },
-    { item: 'Create Request', path: '/create-request' },
-    { item: 'Analysis', path: '/analysis' },
-  ];
+  // Only the pages this user's role may open (the API enforces the same rules).
+  const navItems = user ? ALL_ITEMS.filter((nav) => canOpen(user, nav.path)) : [];
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout(); // RequireAuth then shows the login page
+    } finally {
+      setLoggingOut(false);
+    }
+  };
 
   return (
     <div className="flex flex-col min-h-screen">
       <div className="w-full h-16 shadow-lg flex items-center justify-between px-4 md:px-10 bg-white z-50 fixed top-0">
-        <p className="text-2xl md:text-3xl font-bold text-gray-900" onClick={() => navigate('/')}>
+        <p className="text-2xl md:text-3xl font-bold text-gray-900" onClick={() => user && navigate(homeFor(user))}>
           Procurement Service
         </p>
 
@@ -35,6 +51,22 @@ function Navbar() {
               {nav.item}
             </div>
           ))}
+
+          {user && (
+            <div className="flex items-center gap-3 border-l border-gray-200 pl-6">
+              <span className="text-sm text-gray-700">
+                {user.name} <span className="text-gray-400">({user.role})</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="text-sm font-medium text-blue-600 hover:text-blue-800 disabled:opacity-60"
+              >
+                Log out
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

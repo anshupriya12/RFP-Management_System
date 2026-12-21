@@ -20,6 +20,8 @@ const requestLogger = pinoHttp({
     req: (req) => ({ id: req.id, method: req.method, url: req.url }),
     res: (res) => ({ statusCode: res.statusCode }),
   },
+  // Who made the request (set by requireAuth), so every logged action has an actor.
+  customProps: (req) => (req.user ? { userId: req.user.id } : {}),
   customLogLevel(req, res, err) {
     if (err || res.statusCode >= 500) return 'error';
     if (res.statusCode >= 400) return 'warn';

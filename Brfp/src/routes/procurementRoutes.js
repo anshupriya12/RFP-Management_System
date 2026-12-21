@@ -2,13 +2,17 @@ const procurementController = require('../controllers/procurementController');
 const validate = require('../middleware/validate');
 const { saveTemplateBody, requestProposalBody, sendEmailBody } = require('../validators/procurement');
 const router = require('express').Router();
+const { requireRole } = require('../middleware/auth');
 
-router.post('/template-items', validate({ body: saveTemplateBody }), procurementController.addTemplateItems);
+// Who may use these routes (admins always may). Login itself is checked in app.js.
+const canUse = requireRole('buyer');
 
-router.post('/request-proposal', validate({ body: requestProposalBody }), procurementController.requestForProposal);
+router.post('/template-items', canUse, validate({ body: saveTemplateBody }), procurementController.addTemplateItems);
 
-router.get('/template-items', procurementController.currentTemplate);
+router.post('/request-proposal', canUse, validate({ body: requestProposalBody }), procurementController.requestForProposal);
 
-router.post('/send-email', validate({ body: sendEmailBody }), procurementController.mail);
+router.get('/template-items', canUse, procurementController.currentTemplate);
+
+router.post('/send-email', canUse, validate({ body: sendEmailBody }), procurementController.mail);
 
 module.exports = router;

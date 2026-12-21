@@ -2,8 +2,12 @@
 
 jest.mock('../../src/services/mailService', () => jest.fn());
 
-const request = require('supertest');
 const app = require('../../src/app');
+const { closeSessionStore } = require('../../src/config/session');
+const { loginAs } = require('../support/integrationAuth');
+
+// A logged-in buyer (logs in again after each truncate, which also empties users and sessions).
+let buyer;
 const { sequelize } = require('../../src/config/db');
 const sendMail = require('../../src/services/mailService');
 const ProcurementRequest = require('../../src/models/procurementRequest');
@@ -17,6 +21,7 @@ let globex;
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
+  buyer = await loginAs(app, 'buyer');
   rfp = await ProcurementRequest.create({
     user_prompt: '50 laptops',
     template_fields: [],
@@ -28,10 +33,11 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  await closeSessionStore();
   await sequelize.close();
 });
 
-const send = (body) => request(app).post('/api/v1/send-email').send(body);
+const send = (body) => buyer.post('/api/v1/send-email').send(body);
 
 test('sends the stored RFP to registered vendors only, ignoring client-supplied content', async () => {
   const res = await send({

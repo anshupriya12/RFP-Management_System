@@ -1,9 +1,16 @@
 require('dotenv').config();
 const express = require('express');
 
+// Associations between models (e.g. RFP → replies), which the routes rely on.
+require('./models/index');
+
 const vendorRoutes = require('./routes/vendorRoutes');
 const procurementRoutes = require('./routes/procurementRoutes');
 const analysisRoutes = require('./routes/analysisRoutes');
+const authRoutes = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
+const { sessionMiddleware } = require('./config/session');
+const { requireAuth, requireXhr } = require('./middleware/auth');
 
 const cors = require('cors');
 const helmet = require('helmet');
@@ -23,7 +30,7 @@ app.use(helmet());
 // parser, so that its 400/413 errors also carry CORS headers and the frontend can read them.
 const corsOptions = {
   origin: corsOrigins(),
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   credentials: true,
 };
 
@@ -32,13 +39,23 @@ app.use(cors(corsOptions));
 // Express's default limit is also 100kb; stated here so it is a deliberate choice.
 app.use(express.json({ limit: '100kb' }));
 
-app.use('/api/v1', vendorRoutes);
-app.use('/api/v1', procurementRoutes);
-app.use('/api/v1', analysisRoutes);
-
+// Public: no session needed.
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
+
+app.use(sessionMiddleware);
+app.use(requireXhr);
+
+// Login, logout and "who am I" (login is the only API route that works without a session).
+app.use('/api/v1', authRoutes);
+
+// Everything below needs a logged-in user; each route also states which roles may use it.
+app.use('/api/v1', requireAuth);
+app.use('/api/v1', vendorRoutes);
+app.use('/api/v1', procurementRoutes);
+app.use('/api/v1', analysisRoutes);
+app.use('/api/v1', userRoutes);
 
 // Must come after every route.
 app.use(notFound);
