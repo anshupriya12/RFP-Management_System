@@ -4,6 +4,15 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.7 — Structured proposal extraction with verified evidence
+- **Each proposal is extracted once all its documents are read** (queue `proposal-extract`, `workers/proposalExtract.js`): one Gemini call with all its pages (prompt `extract_proposal@v1`), returning commercial terms, up to 50 line items and the vendor's value for each RFP requirement. Every value carries evidence: a page label and the vendor's exact words. The model never sees database ids, and never scores.
+- **Verification by code** (`services/extraction/verify.js`): `verified`, `quote_not_found`, `inconsistent` (a number not in its quote, quantity × unit price ≠ line total, line totals ≠ total before or after tax) or `missing`.
+- **Runs are kept** (migration `0010`: `proposal_extractions`, `extracted_fields`); the latest succeeded run is current. **No repeat calls:** a run with the same input hash (prompt version, model, requirements, page texts) is never repeated.
+- **Proposal status:** `received → processing → needs_review | failed`. A proposal over 400,000 characters fails as `input_too_large` instead of being cut.
+- **API:** `GET /proposals/:id/extraction` (buyers, evaluators), `POST /proposals/:id/extract` (buyers); `GET /rfps/:id/proposals` adds each proposal's field counts.
+- **Frontend:** the proposals panel shows "Extracting prices and terms…", then "Extracted N values: X verified, Y to check, Z not stated".
+- **Fix (P1.6):** documents are now parsed in a child process instead of a worker thread. Under Jest, the thread crashed the whole test process with a segmentation fault in about one run in four (Node 20); a child process cannot take its parent down, also in production.
+
 ### P1.6 — Text extraction from vendor documents
 - **Every stored document is read into pages of text** (migration `0009`: `document_pages`, and `documents.text_status`, `text_error`, `page_count`), by a new job on the `document-process` queue (`workers/documentProcess.js`), queued by mail ingestion after an email is saved. Documents stored before P1.6, or saved while Redis was down, are queued when the worker starts.
 - **Extractors** (`services/documents/`): PDF per page with pdf.js (`pdfjs-dist` 5.5.207, pinned: 5.6–6.2 have a scripting advisory, and 6.x needs Node 22; JavaScript evaluation is off), DOCX per section with mammoth, XLSX with read-excel-file and CSV with csv-parse in blocks of 200 rows. Each page has a locator (`page 4`, `section 2: Pricing`, `Prices!A1:C200`, `rows 1-200`, `email body`).

@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0009)
+## Tables (after migration 0010)
 
 ```mermaid
 erDiagram
@@ -18,6 +18,10 @@ erDiagram
     PROPOSALS ||--o{ DOCUMENTS : contains
     EMAIL_REPLIES ||--o{ DOCUMENTS : "body + attachments"
     DOCUMENTS ||--o{ DOCUMENT_PAGES : "text read as"
+    PROPOSALS ||--o{ PROPOSAL_EXTRACTIONS : "extracted in runs"
+    PROPOSAL_EXTRACTIONS ||--o{ EXTRACTED_FIELDS : finds
+    DOCUMENTS ||--o{ EXTRACTED_FIELDS : "evidence in"
+    RFP_REQUIREMENTS ||--o{ EXTRACTED_FIELDS : "vendor value for"
     USERS ||--o{ AUDIT_LOGS : performs
 ```
 
@@ -33,6 +37,8 @@ erDiagram
 | `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
 | `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
 | `documents` | The parts of a received email: its body and each attachment | See below. |
+| `proposal_extractions` | One extraction run of a proposal (P1.7) | See below. |
+| `extracted_fields` | The values a run found, each with its evidence and verification status | See below. |
 | `document_pages` | The text read from a document, one row per page, section or block of rows (P1.6) | See below. |
 | `mail_ingest_state` | IMAP UID cursor per mailbox | |
 | `ai_calls` | One row per LLM call: purpose, prompt id and version, model, tokens, latency, status, the record it was for | Written by the AI gateway (P1.2). Never holds prompt or output text. |
@@ -66,7 +72,7 @@ erDiagram
 
 ### `proposals`
 - One row per (RFP, vendor) (unique index `proposals_rfp_id_vendor_id`), created or reused by mail ingestion for every matched reply (`services/ingest/ingestEmail.js`, an `INSERT … ON CONFLICT`). A revised quote adds documents to the same proposal.
-- `status`: `received | processing | needs_review | verified | failed`. P1.5 sets only `received`, also again when a new email arrives (there is something new to review); later steps use the rest.
+- `status`: `received | processing | needs_review | verified | failed`. Ingestion sets `received`, also again when a new email arrives (there is something new to review); extraction (P1.7) moves it to `processing`, then `needs_review` or `failed`; `verified` comes with review (P1.8).
 - `invitation_id` (SET NULL), `reviewed_by` / `reviewed_at` (for the review in P1.8).
 - Replies from unexpected senders and unmatched emails get no proposal.
 
@@ -82,6 +88,17 @@ erDiagram
 - `position` orders the pages (unique with `document_id`); `content` is the text as read, normalised (Unicode NFC, no NUL bytes, `\n` line endings); spreadsheet rows are cells joined by ` | `. `char_count`, and `low_text` for a page that looks scanned (never set for the email body).
 - Replaced as a whole, in one transaction, when a document is read; deleted with its document.
 
+### `proposal_extractions`
+- One row per run of `workers/proposalExtract.js`: `status` `succeeded` or `failed` with `error_code` (`no_text`, `input_too_large`, `ai_invalid_output`, `ai_bad_request`, `ai_not_configured`). Runs are kept; the latest succeeded run is the proposal's current extraction.
+- `prompt_id`, `prompt_version`, `model`; `input_hash` (SHA-256 of the prompt, model and input; indexed with `proposal_id`: a succeeded run with the same hash is never repeated); `page_count`, `input_chars`. Its `ai_calls` rows have `entity_type = 'proposal_extraction'`.
+
+### `extracted_fields`
+- One row per value of a run: `field_key` is a commercial or terms field (`currency`, `total_price`, `prices_include_tax`, `tax_rate_percent`, `delivery_days`, `warranty_months`, `support_terms`, `payment_net_days`, `advance_payment_percent`, `validity_days`), `line_item` (`item_index` = row, `value` = `{ description, quantity, unit_price, line_total }`) or `requirement` (`requirement_id`, SET NULL; `item_index` = its position). Unique (`extraction_id`, `field_key`, `item_index`).
+- `value` (jsonb, null when not stated) and `unit` (`days`, `months`, `%`, the currency, or the vendor's unit for a requirement).
+- Evidence: `evidence_document_id` (SET NULL), `evidence_locator` (as in `document_pages`), `evidence_quote` (the vendor's words, as the model gave them).
+- `verification`: `verified`, `quote_not_found`, `inconsistent`, `missing` (set by code, `services/extraction/verify.js`), `conflicting` (reserved), `human_verified`, `human_edited` (review, P1.8); `verification_note` says why.
+- `proposal_id` is repeated for queries by proposal; deleted with the run or the proposal.
+
 ## Migrations
 | File | What it does |
 |---|---|
@@ -94,6 +111,7 @@ erDiagram
 | `0007-invitation-sending.js` | Adds `sending` to the invitation status. Undo rebuilds the enum type; refused while an invitation is `sending`. |
 | `0008-proposals-documents.js` | `proposals`, `documents`, `email_replies.match_status` and `raw_storage_key`. Backfill: `sender_mismatch` from `ai_status`; one proposal per invitation with a matched reply; one `email_body` document per stored reply. Undo is refused while attachments, unmatched or raw emails, or reviewed proposals exist. |
 | `0009-document-text.js` | `document_pages`; `documents.text_status`, `text_error`, `page_count`. Existing documents keep `text_status` null; the worker marks them `pending` and queues them when it starts. Undo is refused while any page exists. |
+| `0010-proposal-extraction.js` | `proposal_extractions`, `extracted_fields`. Undo is refused while any extraction exists. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;

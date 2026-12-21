@@ -16,6 +16,7 @@ Every LLM call goes through one gateway, `Brfp/src/ai/client.js`. It is the only
 |---|---|---|
 | `draft_rfp@v2` | The drafting job (`workers/rfpDrafting.js`, queue `rfp-drafts`) | `title`, `currency`, `budget_amount`, `submission_deadline` (each nullable), `sections` (fixed keys), `requirements` (category, mandatory, metric, comparator, target, unit), `clarification_questions`. |
 | `draft_rfp@v1` | Not used since P1.3 (kept: older `ai_calls` rows name it) | The old free-form fields. |
+| `extract_proposal@v1` | The extraction job (`workers/proposalExtract.js`, queue `proposal-extract`, P1.7) | `fields` (fixed keys from `services/extraction/fields.js`: currency, total price, tax, delivery days, warranty months, support, payment days, advance payment, validity days), `line_items` (≤ 50), `requirements` (by label R1…). Each value is nullable and carries `evidence: { page, quote } \| null`. No scores. |
 | `score_reply@v1` | The reply worker (`workers/replyAnalysis.js` → `services/replyScoring.js`) | `{ score: 1–10, reason: non-empty }`, nothing else. A stopgap until deterministic evaluation (P1.9). |
 
 A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so every `ai_calls` row can be traced to the exact text that produced it.
@@ -37,6 +38,7 @@ A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so eve
 ## Linking calls to records ("which prompt version made this?")
 - **Reply scores:** `generate` gets `entity: { type: 'email_reply', id }`.
 - **RFP drafts:** the job passes `entity: { type: 'procurement_request', id }`. (`linkCalls` remains for a call made before its record exists.)
+- **Proposal extractions:** the call is made with `entity: { type: 'proposal', id }` and, once the run is stored, linked to it with `linkCalls(…, { type: 'proposal_extraction', id })`.
 - Query: `SELECT prompt_id, prompt_version, model FROM ai_calls WHERE entity_type = 'email_reply' AND entity_id = 42 AND status = 'ok'`.
 
 ## RFP drafting (P1.3)
@@ -48,6 +50,19 @@ A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so eve
 
 The AI only drafts. Approval is a person's decision, checked by code (`services/rfpWorkflow.approvalProblems`) and written to `audit_logs`.
 
+## Proposal extraction (P1.7)
+1. **When:** the last document of a proposal to be read (P1.6) calls `requestExtraction`. One conditional `UPDATE … SET status = 'processing'` succeeds only if no document is pending and the proposal is not already processing, so the job is queued once. The worker also queues, at start-up, proposals left `processing` and `received` ones whose documents are all read. Buyers can ask again with `POST /proposals/:id/extract`.
+2. **Input:** all pages of the proposal's stored documents, in document and page order, labelled `[P1] quote.pdf, page 2`, and the RFP's requirements labelled `R1: RAM (RFP asks: >= 32 GB)`, each block between delimiters. The model never sees database ids: code maps `P3` back to the document and locator, so evidence can only point at this proposal's own pages. Pages flagged `low_text` are marked as possible scans. Over 400,000 characters the run fails as `input_too_large` instead of cutting pages; with no text at all, as `no_text`.
+3. **No repeat calls:** `input_hash` = SHA-256 of the prompt id and version, the model and the whole input. A succeeded run with the same hash → no call, the proposal goes straight to `needs_review`. A new document, an edited requirement or a new prompt version changes the hash.
+4. **Verification by code** (`services/extraction/verify.js`, pure): each field becomes a row of `extracted_fields`:
+   - `missing`: no value (also for every requirement the model left out);
+   - `quote_not_found`: no evidence, an unknown page label, or a quote that is not on that page (compared after Unicode NFKC, lower case, plain quotes and dashes, table separators and runs of spaces as one space);
+   - `inconsistent`: a money or percent value that does not appear in its own quote (`62,500`, `62.500`, `62 500`, `1,25,000` all match 62500; 0 may be in words), quantity × unit price ≠ line total, or line totals that do not add up to the total before or after tax (1% tolerance);
+   - `verified`: otherwise. Converted durations (delivery, warranty, payment, validity) are checked by quote only.
+5. **Result:** a `proposal_extractions` run (kept, never overwritten) and its fields; the proposal becomes `needs_review`, unless a new email set it back to `received` meanwhile (its documents ask for another run). Permanent AI errors (`invalid_output` after the repair, `bad_request`, `not_configured`) store a `failed` run with `error_code = ai_<code>` and set the proposal `failed`; temporary ones are retried by BullMQ (3 attempts), then the proposal is `failed`.
+
+The model reports what the vendor wrote. Whether that meets a requirement, and every score, is P1.9's deterministic code.
+
 ## Failures in the reply worker
 | AI error | What happens |
 |---|---|
@@ -57,6 +72,6 @@ The AI only drafts. Approval is a person's decision, checked by code (`services/
 The gateway's retries cover blips of a few seconds. BullMQ's cover longer outages without keeping a worker busy. The worker's BullMQ limiter allows `AI_RATE_LIMIT_PER_MINUTE` jobs per minute.
 
 ## Not yet
-- **Skipping calls for unchanged input** (by content hash) arrives with documents (P1.6–P1.7).
+- **`conflicting`** (two documents stating different values) needs the model to report alternatives: a later prompt version.
 - **The live API is not called in CI.** Gemini's acceptance of each generated JSON Schema is verified by hand when a prompt changes.
 - **Evaluation datasets** (P1.12) measure accuracy.
