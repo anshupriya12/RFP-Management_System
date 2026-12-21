@@ -83,6 +83,8 @@ The backend is one codebase with three processes. **All three must run** for the
 
 The `dev:*` commands restart on code changes (nodemon); the `start*` commands don't. Each process shuts down cleanly on Ctrl+C or SIGTERM: it stops taking new work, finishes what is running (requests, the current job, emails being saved), then closes its connections. Without the worker, replies are stored but never scored; without mail ingestion, replies are never collected.
 
+**How mail ingestion reads the mailbox.** It opens `INBOX` read-only and remembers the last message it processed (an IMAP UID, stored in the `mail_ingest_state` table), so it never changes read/unread flags and never misses mail: replies that arrive while it is stopped, or that someone has already opened, are picked up the next time it runs. On its first run it looks at mail from the day before the oldest RFP. Each email is stored at most once (by its Message-ID). A reply from an address the RFP was not sent to is stored with status `sender_mismatch` and is not scored; the Analysis page shows it as "Sender not invited".
+
 ### f. How to Run Everything Locally
 1. Start PostgreSQL and Redis: `docker compose up -d` (repository root)
 2. Apply database migrations: `cd Brfp` then `npm run db:migrate`

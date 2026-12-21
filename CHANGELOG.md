@@ -4,6 +4,27 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.8 — Reliable mail ingestion
+- **No more lost replies.**
+  - Before, an email was marked as read when downloaded, before it was saved: if saving failed, it was never looked at again.
+  - Replies that arrived while the service was stopped were ignored, and so were replies someone had already opened.
+  - Ingestion now keeps a UID cursor per mailbox (`mail_ingest_state`) that moves only after an email is handled. A database or Redis failure stops the sync, and the next sync continues from that email; the mailbox is also polled every minute.
+- **No more duplicates.** `email_replies.message_id` is UNIQUE (a hash of the email when it has no Message-ID). Syncs never run in parallel, so two "new mail" events can no longer store the same reply twice.
+- **The mailbox is opened read-only:** read/unread flags are never changed, including on unrelated mail.
+- **Uninvited senders are not scored:** a reply from an address the RFP was not sent to is stored as `sender_mismatch` and shown as "Sender not invited".
+- **Quoted text is removed without cutting real content:**
+  - cuts at the earliest real quote header (`On … wrote:` on its own lines, `-----Original Message-----`, Outlook `From:/Sent:`) or a final block of `>` lines;
+  - a sentence starting with "On" is kept;
+  - inline answers are kept.
+- Fixes:
+  - non-ASCII characters split across network chunks were garbled;
+  - subjects over 255 characters made the save fail;
+  - a broken connection could open two new ones;
+  - an IMAP error during a reconnect could crash the process.
+- Replies saved but never queued (Redis down) are queued when mail ingestion starts.
+- Detail Analysis: "Best Vendor" only for scored replies (before, with no scores yet, every reply got the badge).
+- Migration `0003`: `email_replies.message_id` (existing rows: `legacy:<id>`), `subject` → TEXT, `mail_ingest_state`.
+
 ### P0.7 — Three separate backend processes
 - **The backend now runs as three processes:** API (`src/api.js`), worker (`src/worker.js`) and mail ingestion (`src/mailIngest.js`). Before, the API process also ran a job worker and the mailbox listener, so the documented setup (`npm run dev` + `npm run worker`) ran two workers, and any second API copy would have read the mailbox twice.
 - **You now start all three:** `npm run dev`, `npm run dev:worker`, `npm run dev:mail`. `src/server.js` remains as an alias for the API; `npm run worker` still works.
