@@ -4,6 +4,21 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.2 — LLM gateway
+- **One gateway for every Gemini call** (`Brfp/src/ai/`, documented in `docs/AI_PIPELINE.md`). It replaces `geminiService.js` and `aiAnalyzer.js`, which each created their own client.
+  - The model comes from `GEMINI_MODEL`.
+  - Each call has a timeout (`AI_TIMEOUT_MS`).
+  - Retries are limited to 429, 5xx and timeouts (`AI_MAX_RETRIES`), with exponential backoff and full jitter.
+  - JSON output is constrained by a schema generated from Zod and validated with Zod, with one repair attempt.
+- **Versioned prompts:** `draft_rfp@v1` and `score_reply@v1`, with the same instructions as before. Buyer and vendor text is now placed between delimiters that the text cannot close.
+- **Every attempt is recorded in `ai_calls`:** prompt id and version, model, tokens, latency, status, and the RFP or reply it was for. Prompt and output text are never logged or stored.
+- **Reply worker:**
+  - Invalid AI output or a rejected request now fails the reply at once, instead of being asked again three times.
+  - Temporary outages are still retried by BullMQ.
+  - New rate limit: `AI_RATE_LIMIT_PER_MINUTE` jobs per minute.
+- **Settings:** `GEMINI_SCORING_MODEL` is replaced by `GEMINI_MODEL`, which applies to all calls. Also new: `AI_TIMEOUT_MS`, `AI_MAX_RETRIES` and `AI_RATE_LIMIT_PER_MINUTE`.
+- A source rule ensures `@google/genai` is used only in `src/ai/client.js`.
+
 ### P1.1 — Data model v2 (core tables)
 - **Migration `0005-data-model-v2`** (documented in the new `docs/DATABASE.md`):
   - **RFPs** get `reference` (`RFP-2026-0012`, unique), `title`, `status` (`draft…awarded`), `created_by`/`approved_by`/`approved_at`, `open_questions`, `currency`, `budget_amount` and `submission_deadline`.

@@ -59,7 +59,7 @@ The database values in `Brfp/.env.example` already match `docker-compose.yml`; f
 
 - REDIS_URL=redis://127.0.0.1:6379
 
-Optional: `GEMINI_SCORING_MODEL`, `SMTP_SECURE` (defaults to true on port 465). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
+Optional: `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `AI_RATE_LIMIT_PER_MINUTE` (see `Brfp/.env.example` and `docs/AI_PIPELINE.md`), `SMTP_SECURE` (defaults to true on port 465). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
 
 
 ### d. Create the database tables
