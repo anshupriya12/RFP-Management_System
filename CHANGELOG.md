@@ -4,6 +4,26 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.1 — Data model v2 (core tables)
+- **Migration `0005-data-model-v2`** (documented in the new `docs/DATABASE.md`):
+  - **RFPs** get `reference` (`RFP-2026-0012`, unique), `title`, `status` (`draft…awarded`), `created_by`/`approved_by`/`approved_at`, `open_questions`, `currency`, `budget_amount` and `submission_deadline`.
+  - `ai_response` is renamed to `sections` (jsonb).
+  - **New tables:** `rfp_requirements`, `evaluation_criteria` (weight 0–100 enforced by the database), `rfp_invitations` (one row per RFP and vendor), `ai_calls` and `audit_logs`.
+  - `audit_logs` is append-only: a trigger rejects UPDATE and DELETE.
+  - `email_replies.invitation_id` links a reply to its invitation.
+- **Existing data is kept and filled in:**
+  - each RFP gets a reference, a title from the first line of the request, and `sent` or `draft`;
+  - one invitation per registered vendor in `sent_vendors` (matched ignoring case);
+  - replies are linked, and those invitations become `responded`.
+
+  Undo is refused while it would lose new information.
+- **The new tables are kept up to date now:**
+  - new RFPs record their creator and reference;
+  - every send records a `sent` or `failed` invitation per vendor (with its Message-ID or an error code), and moves the RFP to `sent`;
+  - stored replies are linked to their invitation.
+- `request-proposal` also returns `reference`.
+- Not yet: the proposal and document tables come with P1.5–P1.7, which write them. `sent_vendors` and `email_message_id` remain until P1.5 moves reply matching to invitations.
+
 ### P0.10 — Frontend correctness
 - **No more stuck loaders:** every API call on Create Request, Analysis, Analysis detail and Vendors clears its loading state when it fails, and shows the server's message (or a plain fallback) instead of logging to the console.
 - **No double submits:** buttons are disabled while their request runs. Generate is disabled for an empty request, and Send Email until a vendor is selected.

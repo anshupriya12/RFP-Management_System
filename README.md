@@ -179,7 +179,7 @@ Error Response
 POST `/api/v1/request-proposal`
 
 Request: `{ "request": "50 laptops with 16 GB RAM, delivery in 30 days" }`
-Response: `{ "success": true, "message": "RFP generated", "data": { "id": 7, "rfp": { ... } } }`. The `rfp` values are usually text but may be lists or objects. A Gemini failure returns 502 `AI_ERROR`.
+Response: `{ "success": true, "message": "RFP generated", "data": { "id": 7, "reference": "RFP-2026-0007", "rfp": { ... } } }`. The RFP is stored as a `draft` owned by the logged-in user. The `rfp` values are usually text but may be lists or objects. A Gemini failure returns 502 `AI_ERROR`.
 
 (iii) Send RFP Email
 
