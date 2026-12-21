@@ -4,6 +4,7 @@
 const { z } = require('zod');
 const { FIELDS } = require('./fields');
 const AppError = require('../../utils/AppError');
+const { canonical } = require('../../utils/canonicalJson');
 
 const amount = z.number({ error: 'Enter a number' }).finite().nonnegative('Must be 0 or more');
 const wholeNumber = (what) =>
@@ -83,15 +84,6 @@ function parseEdit(fieldKey, { value, unit }, { currency = null } = {}) {
 
 // Statuses that block "review complete": code could not confirm the value against its quote.
 const NEEDS_ACTION = ['quote_not_found', 'inconsistent', 'conflicting'];
-
-// JSON with sorted keys: Postgres jsonb does not keep the key order of an object.
-const canonical = (v) =>
-  v && typeof v === 'object' && !Array.isArray(v)
-    ? `{${Object.keys(v)
-        .sort()
-        .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
-        .join(',')}}`
-    : JSON.stringify(v ?? null);
 
 // A new run (a new document arrived) keeps a person's review of a field only where the AI
 // found exactly the same thing as before: same field, same requirement, same value, same

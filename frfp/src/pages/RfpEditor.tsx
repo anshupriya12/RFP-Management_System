@@ -176,6 +176,11 @@ function RfpEditor() {
           <Link to={`/rfps/${id}/print`} className="text-blue-600 hover:underline">
             Printable view
           </Link>
+          {['sent', 'closed', 'awarded'].includes(rfp.status) && (
+            <Link to={`/rfps/${id}/evaluation`} className="text-blue-600 hover:underline">
+              Evaluate proposals
+            </Link>
+          )}
         </div>
       </div>
 

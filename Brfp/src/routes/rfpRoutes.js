@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const rfpController = require('../controllers/rfpController');
+const evaluationController = require('../controllers/evaluationController');
 const validate = require('../middleware/validate');
 const { requireRole } = require('../middleware/auth');
 const v = require('../validators/rfps');
@@ -22,5 +23,8 @@ router.post('/rfps/:id/approve', canWrite, id, rfpController.approve);
 router.get('/rfps/:id/invitations', canRead, id, rfpController.listInvitations);
 router.get('/rfps/:id/proposals', canRead, id, rfpController.listProposals);
 router.post('/rfps/:id/invitations', canWrite, id, validate({ body: v.invitationsBody }), rfpController.sendInvitations);
+// Evaluation (P1.9): buyers and evaluators run and read it; code scores, never the AI.
+router.get('/rfps/:id/evaluations', canRead, id, evaluationController.list);
+router.post('/rfps/:id/evaluations', canRead, id, evaluationController.run);
 
 module.exports = router;

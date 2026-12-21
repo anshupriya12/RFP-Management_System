@@ -80,7 +80,7 @@ beforeAll(async () => {
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
   ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
-   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'index'].forEach((m) =>
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'Evaluation', 'EvaluationResult', 'EvaluationScore', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -153,6 +153,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0009-document-text.js',
     '0010-proposal-extraction.js',
     '0011-field-review.js',
+    '0012-evaluations.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -196,7 +197,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0011 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0012 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -423,5 +424,19 @@ describe('0005 data model v2', () => {
     expect(await select('SELECT count(*)::int AS n FROM extracted_fields')).toEqual([{ n: 1 }]);
     await migrator.up();
     await db.query('DELETE FROM proposal_extractions');
+  });
+
+  test('0012: undo is refused while an evaluation exists', async () => {
+    const migrator = createMigrator(db);
+    const [{ id }] = await select('SELECT min(id) AS id FROM procurement_requests');
+    await db.query(`
+      INSERT INTO evaluations (rfp_id, engine_version, config, inputs_hash, "createdAt", "updatedAt")
+      VALUES (${id}, 'v1', '{}', '${'c'.repeat(64)}', now(), now())`);
+    await expect(migrator.down({ to: '0012-evaluations.js' })).rejects.toThrow(/Refusing to undo 0012: evaluations has 1 row/);
+
+    await db.query('DELETE FROM evaluations');
+    await migrator.down({ to: '0012-evaluations.js' });
+    expect(await tablesIn(db)).not.toContain('evaluation_scores');
+    await migrator.up();
   });
 });
