@@ -58,6 +58,8 @@ const EmailReply = sequelize.define(
   {
     tableName: 'email_replies',
     timestamps: true,
+    // Created by migrations/0002; declared here so the models match the migrated schema.
+    indexes: [{ name: 'email_replies_procurement_request_id', fields: ['procurement_request_id'] }],
   }
 );
 

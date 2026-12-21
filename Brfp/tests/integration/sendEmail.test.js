@@ -13,10 +13,7 @@ let rfp;
 let acme;
 let globex;
 
-beforeAll(async () => {
-  // Until migrations arrive in P0.6, the schema comes from the models.
-  await sequelize.sync({ force: true });
-});
+// The schema is built by the migrations in tests/support/integrationGlobalSetup.js.
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
