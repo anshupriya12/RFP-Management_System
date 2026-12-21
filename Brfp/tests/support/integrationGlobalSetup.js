@@ -24,6 +24,9 @@ async function connectAdmin() {
 }
 
 module.exports = async () => {
+  // Files stored by the previous run.
+  require('fs').rmSync(require('./testStorage').TEST_STORAGE_DIR, { recursive: true, force: true });
+
   const admin = await connectAdmin();
   try {
     const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [cfg.TEST_DB_NAME]);

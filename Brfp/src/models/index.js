@@ -10,6 +10,8 @@ const EvaluationCriterion = require('./EvaluationCriterion');
 const RfpInvitation = require('./RfpInvitation');
 const AiCall = require('./AiCall');
 const AuditLog = require('./AuditLog');
+const Proposal = require('./Proposal');
+const Document = require('./Document');
 
 ProcurementRequest.hasMany(EmailReply, {
   foreignKey: 'procurement_request_id',
@@ -40,6 +42,15 @@ Vendor.hasMany(RfpInvitation, { foreignKey: 'vendor_id', as: 'invitations', ...q
 RfpInvitation.hasMany(EmailReply, { foreignKey: 'invitation_id', as: 'replies', ...query });
 EmailReply.belongsTo(RfpInvitation, { foreignKey: 'invitation_id', as: 'invitation', ...query });
 
+ProcurementRequest.hasMany(Proposal, { foreignKey: 'rfp_id', as: 'proposals', ...query });
+Proposal.belongsTo(ProcurementRequest, { foreignKey: 'rfp_id', as: 'rfp', ...query });
+Proposal.belongsTo(Vendor, { foreignKey: 'vendor_id', as: 'vendor', ...query });
+Proposal.belongsTo(RfpInvitation, { foreignKey: 'invitation_id', as: 'invitation', ...query });
+Proposal.hasMany(Document, { foreignKey: 'proposal_id', as: 'documents', ...query });
+Document.belongsTo(Proposal, { foreignKey: 'proposal_id', as: 'proposal', ...query });
+EmailReply.hasMany(Document, { foreignKey: 'email_reply_id', as: 'documents', ...query });
+Document.belongsTo(EmailReply, { foreignKey: 'email_reply_id', as: 'emailReply', ...query });
+
 AuditLog.belongsTo(User, { foreignKey: 'actor_user_id', as: 'actor', ...query });
 
 module.exports = {
@@ -52,4 +63,6 @@ module.exports = {
   RfpInvitation,
   AiCall,
   AuditLog,
+  Proposal,
+  Document,
 };

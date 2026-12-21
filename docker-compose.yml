@@ -97,6 +97,8 @@ services:
     environment:
       <<: *backend-env
       PORT: "3000"
+    volumes:
+      - storage-data:/app/storage
     ports:
       - "127.0.0.1:3000:3000"
     healthcheck:
@@ -119,6 +121,8 @@ services:
       - path: ./Brfp/.env
         required: false
     environment: *backend-env
+    volumes:
+      - storage-data:/app/storage
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -138,6 +142,9 @@ services:
       - path: ./Brfp/.env
         required: false
     environment: *backend-env
+    # Writes received emails and attachments; the api serves them, the worker will read them.
+    volumes:
+      - storage-data:/app/storage
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -148,3 +155,5 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  # Received emails and attachments (STORAGE_DIR), shared by api, worker and mail-ingest.
+  storage-data:

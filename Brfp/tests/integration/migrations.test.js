@@ -80,7 +80,7 @@ beforeAll(async () => {
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
   ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
-   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'index'].forEach((m) =>
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -149,6 +149,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0005-data-model-v2.js',
     '0006-rfp-drafting.js',
     '0007-invitation-sending.js',
+    '0008-proposals-documents.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -192,7 +193,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0007 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0008 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -325,5 +326,46 @@ describe('0005 data model v2', () => {
 
     await migrator.up();
     await db.query(`UPDATE rfp_invitations SET status = 'sending' WHERE vendor_id = 2`);
+  });
+
+  test('0008: replies get a match status; each responding vendor a proposal; each reply a body document', async () => {
+    expect(await select('SELECT message_id, match_status, raw_storage_key FROM email_replies ORDER BY message_id')).toEqual([
+      { message_id: 'r1@acme', match_status: 'matched', raw_storage_key: null },
+      { message_id: 'r2@stranger', match_status: 'sender_mismatch', raw_storage_key: null },
+    ]);
+    expect(await select('SELECT rfp_id, vendor_id, status FROM proposals')).toEqual([{ rfp_id: 7, vendor_id: 1, status: 'received' }]);
+    expect(
+      await select(`
+        SELECT r.message_id, d.source, d.proposal_id IS NOT NULL AS in_proposal, d.size_bytes, d.sha256, d.storage_key, d.status
+        FROM documents d JOIN email_replies r ON r.id = d.email_reply_id ORDER BY r.message_id`)
+    ).toEqual([
+      {
+        message_id: 'r1@acme',
+        source: 'email_body',
+        in_proposal: true,
+        size_bytes: 5,
+        // sha256 of "Offer", as the app computes it
+        sha256: require('crypto').createHash('sha256').update('Offer').digest('hex'),
+        storage_key: null,
+        status: 'stored',
+      },
+      { message_id: 'r2@stranger', source: 'email_body', in_proposal: false, size_bytes: 2, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), storage_key: null, status: 'stored' },
+    ]);
+  });
+
+  test('0008: undo is refused while attachments or unmatched emails exist, and the backfill is repeatable', async () => {
+    const migrator = createMigrator(db);
+    await db.query(`
+      INSERT INTO documents (source, filename, size_bytes, sha256, storage_key, status, "createdAt", "updatedAt")
+      VALUES ('attachment', 'quote.pdf', 10, repeat('a', 64), 'files/aa/x', 'stored', now(), now())`);
+    await expect(migrator.down({ to: '0008-proposals-documents.js' })).rejects.toThrow(/Refusing to undo 0008: documents has 1 row/);
+
+    await db.query(`DELETE FROM documents WHERE source = 'attachment'`);
+    await migrator.down({ to: '0008-proposals-documents.js' });
+    expect(await tablesIn(db)).not.toContain('proposals');
+
+    await migrator.up();
+    expect(await select('SELECT count(*)::int AS n FROM proposals')).toEqual([{ n: 1 }]);
+    expect(await select('SELECT count(*)::int AS n FROM documents')).toEqual([{ n: 2 }]);
   });
 });

@@ -1,17 +1,18 @@
 // The IMAP connection for mail ingestion: connect, reconnect with backoff, and stop.
-// What to do with the mail is in mailSync.js; this file only adapts node-imap to its
-// mailbox interface.
-const Imap = require('imap');
+// What to do with the mail is in mailSync.js; this file only adapts imapflow (P1.5; node-imap
+// before) to its mailbox interface.
+const { ImapFlow } = require('imapflow');
 const { imapConfig } = require('../config/env');
 const { syncMailbox, createSyncRunner } = require('./mailSync');
 const logger = require('../utils/logger').child({ module: 'imap' });
 
 const MAILBOX = 'INBOX';
 const MAX_DELAY = 60 * 1000;
-// New mail normally arrives as an IDLE "mail" event; the poll also retries after a failed sync.
+// New mail normally arrives as an "exists" event while the connection IDLEs; the poll also
+// retries after a failed sync.
 const POLL_INTERVAL = 60 * 1000;
 
-let imap = null;
+let client = null;
 let mailbox = null;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
@@ -19,7 +20,7 @@ let pollTimer = null;
 let stopped = true;
 
 const runner = createSyncRunner(() =>
-  mailbox && imap?.state === 'authenticated' ? syncMailbox(mailbox, { shouldStop: () => stopped }) : undefined
+  mailbox && client?.usable ? syncMailbox(mailbox, { shouldStop: () => stopped }) : undefined
 );
 
 function startImapListener() {
@@ -28,14 +29,15 @@ function startImapListener() {
 }
 
 function connect() {
-  const connection = new Imap(imapConfig());
-  imap = connection;
+  const connection = new ImapFlow(imapConfig());
+  client = connection;
   let failed = false;
 
-  // A broken connection reports itself several times (error, then end, then close). Only the
-  // first one schedules a reconnect, so there is never more than one new connection.
+  // A broken connection can report itself more than once (error, then close). Only the first
+  // report schedules a reconnect, so there is never more than one new connection. Reports from
+  // a connection that is no longer the current one (closed late, after a restart) are ignored.
   const fail = (reason, err) => {
-    if (failed || stopped) return;
+    if (failed || stopped || connection !== client) return;
     failed = true;
     if (err) logger.error({ err, reason }, 'IMAP error');
     else logger.warn({ reason }, 'IMAP connection ended');
@@ -44,17 +46,18 @@ function connect() {
 
   // Permanent: an 'error' event with no listener would crash the process.
   connection.on('error', (err) => fail('error', err));
-  connection.once('end', () => fail('end'));
-  connection.once('close', () => fail('close'));
-  connection.once('ready', () => onReady(connection, fail));
-  connection.connect();
+  connection.on('close', () => fail('close'));
+  connection.connect().then(
+    () => onReady(connection, fail),
+    (err) => fail('connect', err)
+  );
 }
 
 function scheduleReconnect(connection) {
   clearInterval(pollTimer);
   mailbox = null;
   try {
-    connection.end();
+    connection.close();
   } catch {
     // already closed
   }
@@ -63,59 +66,41 @@ function scheduleReconnect(connection) {
   reconnectTimer = setTimeout(connect, delay);
 }
 
-function onReady(connection, fail) {
+async function onReady(connection, fail) {
   reconnectAttempts = 0;
-  // Read-only: fetching never sets the \Seen flag, so people using the mailbox see no change.
-  connection.openBox(MAILBOX, true, (err, box) => {
-    if (err) {
-      fail('openBox', err);
-      return;
-    }
-    mailbox = imapMailbox(connection, box);
-    logger.info({ mailbox: mailbox.name }, 'Mailbox open');
-    connection.on('mail', () => runner.request());
-    pollTimer = setInterval(() => runner.request(), POLL_INTERVAL);
-    runner.request();
-  });
+  let box;
+  try {
+    // Read-only (EXAMINE): fetching never sets the \Seen flag, so people using the mailbox see
+    // no change.
+    box = await connection.mailboxOpen(MAILBOX, { readOnly: true });
+  } catch (err) {
+    fail('mailboxOpen', err);
+    return;
+  }
+  if (stopped || connection !== client) return;
+  mailbox = imapMailbox(connection, box);
+  logger.info({ mailbox: mailbox.name }, 'Mailbox open');
+  connection.on('exists', () => runner.request());
+  pollTimer = setInterval(() => runner.request(), POLL_INTERVAL);
+  runner.request();
 }
 
-// node-imap's callback API → the promise-based mailbox interface mailSync.js expects.
-// search() and fetch() in node-imap work with UIDs.
+// imapflow → the mailbox interface mailSync.js expects. Every call works with UIDs.
 function imapMailbox(connection, box) {
   return {
-    name: box.name || MAILBOX,
-    uidValidity: Number(box.uidvalidity),
+    name: box.path || MAILBOX,
+    uidValidity: Number(box.uidValidity),
 
-    search: (criteria) =>
-      new Promise((resolve, reject) => {
-        const query = criteria.since ? [['SINCE', criteria.since]] : [['UID', `${criteria.afterUid + 1}:*`]];
-        connection.search(query, (err, uids) => (err ? reject(err) : resolve(uids || [])));
-      }),
+    search: async (criteria) => {
+      const query = criteria.since ? { since: criteria.since } : { uid: `${criteria.afterUid + 1}:*` };
+      return (await connection.search(query, { uid: true })) || [];
+    },
 
-    // The raw email as bytes. Decoding each network chunk to text separately would garble
-    // characters split across two chunks; mailparser decodes the whole message correctly.
-    fetchRaw: (uid) =>
-      new Promise((resolve, reject) => {
-        const chunks = [];
-        let fetchDone = false;
-        let messageDone = true; // stays true if the message no longer exists
-        const finish = () => fetchDone && messageDone && resolve(Buffer.concat(chunks));
-
-        const fetch = connection.fetch(uid, { bodies: '', markSeen: false });
-        fetch.on('message', (msg) => {
-          messageDone = false;
-          msg.on('body', (stream) => stream.on('data', (chunk) => chunks.push(chunk)));
-          msg.once('end', () => {
-            messageDone = true;
-            finish();
-          });
-        });
-        fetch.once('error', reject);
-        fetch.once('end', () => {
-          fetchDone = true;
-          finish();
-        });
-      }),
+    // The raw email as bytes (mailparser decodes it); empty if the message no longer exists.
+    fetchRaw: async (uid) => {
+      const message = await connection.fetchOne(String(uid), { source: true }, { uid: true });
+      return message?.source || Buffer.alloc(0);
+    },
   };
 }
 
@@ -128,15 +113,19 @@ async function stopImapListener() {
 
   await runner.idle();
 
-  const connection = imap;
-  imap = null;
+  const connection = client;
+  client = null;
   mailbox = null;
-  if (connection && connection.state !== 'disconnected') {
-    await new Promise((resolve) => {
-      connection.once('close', resolve);
-      connection.end();
-    });
+  if (!connection) return;
+  if (connection.usable) {
+    try {
+      await connection.logout();
+      return;
+    } catch {
+      // fall through: close the socket
+    }
   }
+  connection.close();
 }
 
 module.exports = { startImapListener, stopImapListener };

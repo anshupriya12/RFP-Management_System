@@ -4,7 +4,9 @@ const {
   normalizeMessageIds,
   extractReplyOnly,
   emailIdentity,
-  isInvitedSender,
+  acceptedSender,
+  replyTokens,
+  mentionsRfpReference,
   findMatchingRequest,
 } = require('../../src/utils/emailParsing');
 
@@ -138,16 +140,52 @@ describe('emailIdentity', () => {
   });
 });
 
-describe('isInvitedSender', () => {
-  test('matches an invited vendor address, ignoring case and spaces', () => {
-    expect(isInvitedSender('Sales@Acme.Example', [' sales@acme.example '])).toBe(true);
+describe('acceptedSender', () => {
+  test('the invited address, ignoring case and spaces', () => {
+    expect(acceptedSender('Sales@Acme.Example', [' sales@acme.example '])).toBe('sales@acme.example');
   });
 
-  test('rejects anyone else, and bad input', () => {
-    expect(isInvitedSender('ceo@acme.example', ['sales@acme.example'])).toBe(false);
-    expect(isInvitedSender(undefined, ['sales@acme.example'])).toBe(false);
-    expect(isInvitedSender('sales@acme.example', null)).toBe(false);
+  test('a colleague at the same company domain counts as that vendor (P1.5)', () => {
+    expect(acceptedSender('ceo@acme.example', ['bids@globex.example', 'sales@acme.example'])).toBe('sales@acme.example');
   });
+
+  test('the exact address wins over a domain match', () => {
+    expect(acceptedSender('bob@acme.example', ['sales@acme.example', 'bob@acme.example'])).toBe('bob@acme.example');
+  });
+
+  test('on a public mail domain only the exact address counts', () => {
+    expect(acceptedSender('someone@gmail.com', ['acme.sales@gmail.com'])).toBeNull();
+    expect(acceptedSender('Acme.Sales@Gmail.com', ['acme.sales@gmail.com'])).toBe('acme.sales@gmail.com');
+  });
+
+  test('anyone else, and bad input, is rejected', () => {
+    expect(acceptedSender('sales@acme.example.evil.example', ['sales@acme.example'])).toBeNull();
+    expect(acceptedSender('x@other.example', ['sales@acme.example'])).toBeNull();
+    expect(acceptedSender(undefined, ['sales@acme.example'])).toBeNull();
+    expect(acceptedSender('not-an-address', ['not-an-address'])).toBeNull();
+    expect(acceptedSender('sales@acme.example', null)).toBeNull();
+  });
+});
+
+describe('replyTokens', () => {
+  const token = '0123456789abcdef0123';
+  test('finds tokens in plus-addresses, once each, in lower case', () => {
+    expect(
+      replyTokens([`buyer+rfp-${token}@company.example`, `BUYER+RFP-${token.toUpperCase()}@company.example`, 'other@x.example', undefined])
+    ).toEqual([token]);
+  });
+
+  test('ignores other plus tags and malformed tokens', () => {
+    expect(replyTokens(['buyer+news@company.example', 'buyer+rfp-xyz@company.example', `buyer+rfp-${token}0@company.example`])).toEqual([]);
+  });
+});
+
+test('mentionsRfpReference', () => {
+  expect(mentionsRfpReference('Re: RFP-2026-0012: 50 laptops')).toBe(true);
+  expect(mentionsRfpReference('Our offer for rfp-2026-12345')).toBe(true);
+  expect(mentionsRfpReference('Request For Proposal')).toBe(false);
+  expect(mentionsRfpReference('XRFP-2026-0012')).toBe(false);
+  expect(mentionsRfpReference(undefined)).toBe(false);
 });
 
 describe('HTML-only replies (checks a claim in the analysis PDF)', () => {

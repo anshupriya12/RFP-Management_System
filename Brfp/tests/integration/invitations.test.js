@@ -186,8 +186,9 @@ describe('sending (the worker job)', () => {
     expect(invitation.sent_at).toBeInstanceOf(Date);
     await rfp.reload();
     expect(rfp.status).toBe('sent');
-    expect(rfp.sent_vendors).toEqual(['sales@acme.example']);
-    expect(rfp.email_message_id).toEqual([invitation.outbound_message_id]);
+    // Replies are matched through the invitation now (P1.5); the old lists are not written.
+    expect(rfp.sent_vendors ?? []).toEqual([]);
+    expect(rfp.email_message_id ?? []).toEqual([]);
   });
 
   test('without plus-addressing there is no Reply-To header', async () => {
@@ -215,7 +216,6 @@ describe('sending (the worker job)', () => {
     expect(await invitationOf(globex)).toMatchObject({ status: 'failed', error_code: 'SMTP_REJECTED', outbound_message_id: null });
     await rfp.reload();
     expect(rfp.status).toBe('sent');
-    expect(rfp.sent_vendors).toEqual(['sales@acme.example']);
   });
 
   test('a temporary failure goes back to the queue for a retry, and fails after the last attempt', async () => {
@@ -239,10 +239,8 @@ describe('sending (the worker job)', () => {
 
     expect(sendMail).not.toHaveBeenCalled();
     expect(await invitationOf(acme)).toMatchObject({ status: 'failed', error_code: 'SEND_UNCERTAIN' });
-    // A reply to that email would still be matched to the RFP.
-    await rfp.reload();
-    expect(rfp.email_message_id).toEqual(['rfp-x.1.abc@company.example']);
-    expect(rfp.sent_vendors).toEqual(['sales@acme.example']);
+    // A reply to that email is still matched: the invitation keeps its Message-ID and token.
+    expect(await invitationOf(acme)).toMatchObject({ outbound_message_id: 'rfp-x.1.abc@company.example', reply_token: invitation.reply_token });
   });
 
   test('a duplicate job does nothing', async () => {
@@ -261,7 +259,7 @@ describe('sending (the worker job)', () => {
     expect(await invitationOf(acme)).toMatchObject({ status: 'failed', error_code: 'RFP_NOT_APPROVED' });
   });
 
-  test('jobs finishing at the same time all end up in the lists mail matching reads', async () => {
+  test('jobs finishing at the same time are all recorded as sent', async () => {
     const vendors = await Promise.all(
       Array.from({ length: 8 }, (_, i) => Vendor.create({ vendor_name: `V${i}`, vendor_email: `v${i}@vendors.example`, description: 'IT' }))
     );
@@ -274,10 +272,9 @@ describe('sending (the worker job)', () => {
 
     await Promise.all(vendors.map((v) => runJobOf(v)));
 
-    await rfp.reload();
-    expect(rfp.sent_vendors.sort()).toEqual(vendors.map((v) => v.vendor_email).sort());
-    expect(rfp.email_message_id).toHaveLength(8);
+    expect((await rfp.reload()).status).toBe('sent');
     expect(await RfpInvitation.count({ where: { status: 'sent' } })).toBe(8);
+    expect(new Set((await RfpInvitation.findAll()).map((i) => i.outbound_message_id)).size).toBe(8);
   });
 
   test('after the last attempt nothing stays queued or sending (failures outside the SMTP call)', async () => {

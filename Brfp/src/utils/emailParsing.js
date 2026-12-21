@@ -67,11 +67,46 @@ function emailIdentity(parsedMessageId, raw) {
   return `sha256:${require('crypto').createHash('sha256').update(raw).digest('hex')}`;
 }
 
-// Whether the sender is one of the vendors the RFP was sent to (sent_vendors holds addresses).
-function isInvitedSender(from, sentVendors) {
-  if (!from || !Array.isArray(sentVendors)) return false;
-  const sender = from.trim().toLowerCase();
-  return sentVendors.some((email) => typeof email === 'string' && email.trim().toLowerCase() === sender);
+// Mail providers whose addresses are shared by unrelated people: there, the same domain says
+// nothing about who sent the email, so only the exact address is accepted.
+const PUBLIC_MAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+  'yahoo.com', 'yahoo.co.in', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com', 'icloud.com',
+  'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'zoho.com', 'zohomail.com',
+  'gmx.com', 'gmx.de', 'gmx.net', 'web.de', 'mail.com', 'yandex.com', 'yandex.ru',
+  'rediffmail.com', 'qq.com', '163.com', '126.com',
+]);
+
+const cleanAddress = (address) => (typeof address === 'string' ? address.trim().toLowerCase() : '');
+const domainOf = (address) => address.slice(address.lastIndexOf('@') + 1);
+
+// Which of the invited addresses this sender counts as, or null. The exact address always
+// counts; so does a colleague at the same company domain (sales@ instead of bob@), but not on a
+// public mail domain such as gmail.com. Exact matches win over domain matches.
+function acceptedSender(from, invitedAddresses) {
+  const sender = cleanAddress(from);
+  if (!sender.includes('@') || !Array.isArray(invitedAddresses)) return null;
+  const invited = invitedAddresses.map(cleanAddress).filter((a) => a.includes('@'));
+  if (invited.includes(sender)) return sender;
+  const domain = domainOf(sender);
+  if (PUBLIC_MAIL_DOMAINS.has(domain)) return null;
+  return invited.find((address) => domainOf(address) === domain) ?? null;
+}
+
+// Reply tokens in plus-addresses like "procurement+rfp-<token>@company.example" (P1.4 sends
+// RFPs with that Reply-To). Tokens are 20 hex characters.
+function replyTokens(addresses) {
+  const tokens = new Set();
+  for (const address of addresses) {
+    const match = /\+rfp-([0-9a-f]{20})@/i.exec(String(address || ''));
+    if (match) tokens.add(match[1].toLowerCase());
+  }
+  return [...tokens];
+}
+
+// Whether an email mentions an RFP reference such as "RFP-2026-0012" (in its subject).
+function mentionsRfpReference(text) {
+  return /\bRFP-\d{4}-\d{4,}\b/i.test(String(text || ''));
 }
 
 // Returns the first procurement request whose sent Message-IDs appear in the
@@ -94,6 +129,8 @@ module.exports = {
   normalizeMessageIds,
   extractReplyOnly,
   emailIdentity,
-  isInvitedSender,
+  acceptedSender,
+  replyTokens,
+  mentionsRfpReference,
   findMatchingRequest,
 };

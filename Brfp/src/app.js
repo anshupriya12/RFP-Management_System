@@ -9,6 +9,7 @@ const rfpRoutes = require('./routes/rfpRoutes');
 const analysisRoutes = require('./routes/analysisRoutes');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
+const documentRoutes = require('./routes/documentRoutes');
 const { sessionMiddleware } = require('./config/session');
 const { requireAuth, requireXhr } = require('./middleware/auth');
 
@@ -56,6 +57,7 @@ app.use('/api/v1', vendorRoutes);
 app.use('/api/v1', rfpRoutes);
 app.use('/api/v1', analysisRoutes);
 app.use('/api/v1', userRoutes);
+app.use('/api/v1', documentRoutes);
 
 // Must come after every route.
 app.use(notFound);

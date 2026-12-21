@@ -60,12 +60,26 @@ const EmailReply = sequelize.define(
       allowNull: true,
     },
 
-    // pending → processing → completed | failed, or sender_mismatch (not scored: the sender is
-    // not one of the vendors the RFP was sent to).
+    // pending → processing → completed | failed, or not scored: sender_mismatch (the sender is
+    // not the vendor the RFP was sent to) or unmatched (no RFP found).
     ai_status: {
       type: DataTypes.STRING,
       allowNull: false,
       defaultValue: 'pending',
+    },
+
+    // How the email was tied to an invitation (P1.5): matched, unmatched (it looks like an RFP
+    // reply but matches none) or sender_mismatch (it matches, but the sender is not the vendor).
+    match_status: {
+      type: DataTypes.ENUM('matched', 'unmatched', 'sender_mismatch'),
+      allowNull: false,
+      defaultValue: 'matched',
+    },
+
+    // The original email in file storage (services/storage.js); null for replies before P1.5.
+    raw_storage_key: {
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
 
     received_at: {

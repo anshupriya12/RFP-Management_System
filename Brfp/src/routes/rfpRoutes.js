@@ -20,6 +20,7 @@ router.post('/rfps/:id/answers', canWrite, id, validate({ body: v.answersBody })
 router.post('/rfps/:id/redraft', canWrite, id, rfpController.redraft);
 router.post('/rfps/:id/approve', canWrite, id, rfpController.approve);
 router.get('/rfps/:id/invitations', canRead, id, rfpController.listInvitations);
+router.get('/rfps/:id/proposals', canRead, id, rfpController.listProposals);
 router.post('/rfps/:id/invitations', canWrite, id, validate({ body: v.invitationsBody }), rfpController.sendInvitations);
 
 module.exports = router;

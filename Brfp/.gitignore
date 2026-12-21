@@ -6,3 +6,6 @@ dump.rdb
 
 # OS files
 .DS_Store
+
+# Received emails and attachments (STORAGE_DIR, P1.5)
+storage/

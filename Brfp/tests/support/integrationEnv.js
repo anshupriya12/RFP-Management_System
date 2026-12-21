@@ -11,3 +11,6 @@ process.env.DB_PASSWORD = cfg.password;
 
 // Redis database 15, not 0: tests that run a worker must never take jobs from the dev queue.
 process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://127.0.0.1:6379/15';
+
+// Received emails and attachments go to a throwaway folder, never the developer's storage/.
+process.env.STORAGE_DIR = require('./testStorage').TEST_STORAGE_DIR;

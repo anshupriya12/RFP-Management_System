@@ -1,4 +1,5 @@
 // Mail ingestion logic, independent of the IMAP library so it can be tested with a fake mailbox.
+// What happens to each email is in ingest/ingestEmail.js.
 //
 // Where it got to is stored per mailbox as an IMAP UID cursor (mail_ingest_state): every message
 // in a folder has a UID that only grows, so "everything after the last UID" is exactly the mail
@@ -6,88 +7,12 @@
 // to the people who use it, and mail read by a person before ingestion saw it is not lost.
 //
 // A mailbox is: { name, uidValidity, search({ afterUid } | { since }) → UIDs, fetchRaw(uid) → Buffer }.
-const { Op, UniqueConstraintError } = require('sequelize');
-const { simpleParser } = require('mailparser');
-const EmailReply = require('../models/EmailReply');
 const ProcurementRequest = require('../models/procurementRequest');
 const MailIngestState = require('../models/MailIngestState');
-const { queueReplyAnalysis } = require('../queue/replyJobs');
-const { findInvitation } = require('./rfpService');
-const {
-  normalizeMessageIds,
-  extractReplyOnly,
-  emailIdentity,
-  isInvitedSender,
-  findMatchingRequest,
-} = require('../utils/emailParsing');
+const { ingestEmail } = require('./ingest/ingestEmail');
 const logger = require('../utils/logger').child({ module: 'mail-sync' });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-// Stores one raw email if it is a reply to a sent RFP. Returns what happened, for logs and tests.
-// Throws only on errors worth retrying (database, Redis); the caller then stops and retries later.
-async function ingestEmail(raw) {
-  let parsed;
-  try {
-    parsed = await simpleParser(raw);
-  } catch (err) {
-    // Retrying would fail the same way; skip it rather than block every email after it.
-    logger.warn({ err, size: raw.length }, 'Email could not be parsed; skipped');
-    return 'unparseable';
-  }
-
-  const messageId = emailIdentity(parsed.messageId, raw);
-  const from = parsed.from?.value?.[0]?.address;
-  if (!from) return 'no_sender';
-
-  const referenceIds = [
-    ...new Set([...normalizeMessageIds(parsed.inReplyTo), ...normalizeMessageIds(parsed.references)]),
-  ];
-  if (referenceIds.length === 0) return 'not_a_reply';
-
-  const requests = await ProcurementRequest.findAll({ where: { email_message_id: { [Op.ne]: null } } });
-  const request = findMatchingRequest(requests, referenceIds);
-  if (!request) return 'unrelated';
-
-  const existing = await EmailReply.findOne({ where: { message_id: messageId } });
-  if (existing) {
-    // Saved before but perhaps never queued (Redis was down, or the process stopped in between).
-    if (existing.ai_status === 'pending') await queueReplyAnalysis(existing);
-    logger.info({ rfpId: request.id, replyId: existing.id }, 'Email already stored; skipped');
-    return 'duplicate';
-  }
-
-  const invited = isInvitedSender(from, request.sent_vendors);
-  // The per-vendor invitation (P1.1); null for senders who are not registered vendors.
-  const invitation = invited ? await findInvitation(request.id, from) : null;
-  let reply;
-  try {
-    reply = await EmailReply.create({
-      invitation_id: invitation?.id ?? null,
-      message_id: messageId,
-      vendor_email: from,
-      subject: parsed.subject || '',
-      body: extractReplyOnly(parsed.text || ''),
-      received_at: parsed.date || new Date(),
-      procurement_request_id: request.id,
-      ai_status: invited ? 'pending' : 'sender_mismatch',
-    });
-  } catch (err) {
-    if (err instanceof UniqueConstraintError) return 'duplicate'; // stored by a concurrent run
-    throw err;
-  }
-
-  if (!invited) {
-    logger.warn({ rfpId: request.id, replyId: reply.id }, 'Reply from a sender the RFP was not sent to; not scored');
-    return 'sender_mismatch';
-  }
-
-  if (invitation && invitation.status !== 'responded') await invitation.update({ status: 'responded' });
-
-  await queueReplyAnalysis(reply);
-  logger.info({ rfpId: request.id, replyId: reply.id, invitationId: invitation?.id }, 'Vendor reply saved');
-  return 'stored';
-}
 
 // Where to start when there is no usable cursor (first run, or the server changed UIDVALIDITY):
 // the day before the oldest RFP. IMAP SINCE has day precision; duplicates are skipped anyway.

@@ -1,5 +1,11 @@
 // Connection settings read from environment variables, with development defaults.
 // Functions (not constants) so they read process.env when called, after dotenv has loaded.
+const path = require('path');
+
+const positiveInt = (value, fallback) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
 
 function corsOrigins() {
   return (process.env.CORS_ORIGIN || 'http://localhost:5173')
@@ -18,12 +24,17 @@ function redisUrl() {
 function imapConfig() {
   const host = process.env.IMAP_HOST || 'imap.gmail.com';
   return {
-    user: process.env.IMAP_USER,
-    password: process.env.IMAP_PASS,
     host,
     port: Number(process.env.IMAP_PORT || 993),
-    tls: true,
-    tlsOptions: { servername: host },
+    secure: true,
+    auth: {
+      user: process.env.IMAP_USER,
+      pass: process.env.IMAP_PASS,
+    },
+    tls: { servername: host },
+    // imapflow's own protocol log is off: it can include message data. Errors reach our logger
+    // through the 'error' event (services/imapService.js).
+    logger: false,
   };
 }
 
@@ -46,12 +57,26 @@ function smtpConfig() {
 // "+rfp-<token>" plus-address when MAIL_REPLY_PLUS_ADDRESSING is not 'false' (turn it off for
 // mail providers without plus-addressing). The worker sends at most MAIL_SEND_PER_MINUTE emails.
 function mailConfig() {
-  const perMinute = Number(process.env.MAIL_SEND_PER_MINUTE || 20);
   return {
     from: process.env.SMTP_USER,
     replyPlusAddressing: process.env.MAIL_REPLY_PLUS_ADDRESSING !== 'false',
-    sendPerMinute: Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 20,
+    sendPerMinute: positiveInt(process.env.MAIL_SEND_PER_MINUTE, 20),
   };
 }
 
-module.exports = { corsOrigins, redisUrl, imapConfig, smtpConfig, mailConfig };
+// Where received emails and attachments are kept (P1.5). Every process that reads or writes
+// them (API, worker, mail ingestion) must see the same folder; in Docker it is a shared volume.
+function storageDir() {
+  return path.resolve(process.env.STORAGE_DIR || path.join(__dirname, '../../storage'));
+}
+
+// Limits for attachments on received emails. Larger files, and files past the count, are
+// recorded as rejected instead of stored.
+function attachmentLimits() {
+  return {
+    maxBytes: positiveInt(process.env.MAIL_MAX_ATTACHMENT_MB, 20) * 1024 * 1024,
+    maxFiles: positiveInt(process.env.MAIL_MAX_ATTACHMENTS, 20),
+  };
+}
+
+module.exports = { corsOrigins, redisUrl, imapConfig, smtpConfig, mailConfig, storageDir, attachmentLimits };

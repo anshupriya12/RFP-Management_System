@@ -19,7 +19,6 @@ const ProcurementRequest = require('../models/procurementRequest');
 const Vendor = require('../models/vendorModel');
 const sendMail = require('../services/mailService');
 const { loadRfp } = require('../services/rfpWorkflow');
-const { recordLegacyRecipient } = require('../services/rfpService');
 const { invitationSubject, replyToAddress, newMessageId, classifySmtpError } = require('../services/invitationEmail');
 const { buildRfpEmailTemplate, buildRfpEmailText } = require('../utils/emailTemplates');
 const { normalizeMessageId } = require('../utils/emailParsing');
@@ -27,14 +26,10 @@ const logger = require('../utils/logger').child({ module: 'send-invitation' });
 
 const SENDABLE_RFP = ['approved', 'sent'];
 
-// The email may have gone out: record it as failed, but keep its Message-ID where mail matching
-// looks, so a reply to it is still matched.
+// The email may have gone out: record it as failed. Its Message-ID and reply token stay on the
+// invitation, so a reply to it is still matched (services/ingest/matchInvitation.js).
 async function markUncertain(invitation, transaction) {
   await invitation.update({ status: 'failed', error_code: 'SEND_UNCERTAIN' }, { transaction });
-  if (invitation.outbound_message_id) {
-    const vendor = await Vendor.findByPk(invitation.vendor_id, { transaction });
-    await recordLegacyRecipient(invitation.rfp_id, vendor.vendor_email, invitation.outbound_message_id, { transaction });
-  }
   logger.warn({ invitationId: invitation.id, rfpId: invitation.rfp_id }, 'Invitation may have been sent; not sending again');
 }
 
@@ -96,7 +91,6 @@ async function processInvitationJob(job) {
 
   await sequelize.transaction(async (transaction) => {
     await invitation.update({ status: 'sent', sent_at: new Date(), error_code: null }, { transaction });
-    await recordLegacyRecipient(rfp.id, vendor.vendor_email, invitation.outbound_message_id, { transaction });
     await ProcurementRequest.update({ status: 'sent' }, { where: { id: rfp.id, status: 'approved' }, transaction });
   });
   logger.info(ids, 'Invitation sent');

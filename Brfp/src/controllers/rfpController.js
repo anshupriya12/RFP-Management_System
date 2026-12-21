@@ -1,5 +1,6 @@
 const workflow = require('../services/rfpWorkflow');
 const invitations = require('../services/invitationService');
+const proposals = require('../services/proposalService');
 
 const ok = (res, message, data, status = 200) => res.status(status).json({ success: true, message, data });
 
@@ -57,4 +58,19 @@ const sendInvitations = async (req, res) => {
   ok(res, message, result, result.queued.length ? 202 : 200);
 };
 
-module.exports = { create, list, get, update, putRequirements, putCriteria, answer, redraft, approve, listInvitations, sendInvitations };
+const listProposals = async (req, res) => ok(res, 'Proposals', await proposals.listProposals(req.params.id));
+
+module.exports = {
+  create,
+  list,
+  get,
+  update,
+  putRequirements,
+  putCriteria,
+  answer,
+  redraft,
+  approve,
+  listInvitations,
+  sendInvitations,
+  listProposals,
+};

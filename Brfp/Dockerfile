@@ -13,6 +13,10 @@ COPY src ./src
 COPY migrations ./migrations
 COPY scripts ./scripts
 
+# Received emails and attachments (STORAGE_DIR, default /app/storage). docker-compose.yml mounts a
+# volume here; Docker copies this folder's owner into a new volume, so the node user can write.
+RUN mkdir -p /app/storage && chown node:node /app/storage
+
 # The official image's unprivileged user.
 USER node
 
