@@ -1,25 +1,26 @@
+// The IMAP connection for mail ingestion: connect, reconnect with backoff, and stop.
+// What to do with the mail is in mailSync.js; this file only adapts node-imap to its
+// mailbox interface.
 const Imap = require('imap');
-const { simpleParser } = require('mailparser');
-const EmailReply = require('../models/EmailReply');
-const ProcurementRequest = require('../models/procurementRequest');
-const emailQueue = require('../queue/emailQueue');
-const { Op } = require('sequelize');
-const {
-  normalizeMessageIds,
-  extractReplyOnly,
-  findMatchingRequest,
-} = require('../utils/emailParsing');
 const { imapConfig } = require('../config/env');
+const { syncMailbox, createSyncRunner } = require('./mailSync');
 const logger = require('../utils/logger').child({ module: 'imap' });
 
-const SERVICE_START_TIME = new Date();
+const MAILBOX = 'INBOX';
+const MAX_DELAY = 60 * 1000;
+// New mail normally arrives as an IDLE "mail" event; the poll also retries after a failed sync.
+const POLL_INTERVAL = 60 * 1000;
 
-let imap;
+let imap = null;
+let mailbox = null;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
-let stopped = false;
-const inFlight = new Set(); // emails being parsed and saved right now
-const MAX_DELAY = 60 * 1000;
+let pollTimer = null;
+let stopped = true;
+
+const runner = createSyncRunner(() =>
+  mailbox && imap?.state === 'authenticated' ? syncMailbox(mailbox, { shouldStop: () => stopped }) : undefined
+);
 
 function startImapListener() {
   stopped = false;
@@ -27,164 +28,115 @@ function startImapListener() {
 }
 
 function connect() {
-  imap = new Imap(imapConfig());
+  const connection = new Imap(imapConfig());
+  imap = connection;
+  let failed = false;
 
-  imap.once('ready', onReady);
+  // A broken connection reports itself several times (error, then end, then close). Only the
+  // first one schedules a reconnect, so there is never more than one new connection.
+  const fail = (reason, err) => {
+    if (failed || stopped) return;
+    failed = true;
+    if (err) logger.error({ err, reason }, 'IMAP error');
+    else logger.warn({ reason }, 'IMAP connection ended');
+    scheduleReconnect(connection);
+  };
 
-  imap.on('error', (err) => {
-    logger.error({ err }, 'IMAP error');
-    reconnect();
-  });
-
-  imap.once('end', () => {
-    logger.warn('IMAP connection ended');
-    reconnect();
-  });
-
-  imap.connect();
+  // Permanent: an 'error' event with no listener would crash the process.
+  connection.on('error', (err) => fail('error', err));
+  connection.once('end', () => fail('end'));
+  connection.once('close', () => fail('close'));
+  connection.once('ready', () => onReady(connection, fail));
+  connection.connect();
 }
 
-function onReady() {
-  reconnectAttempts = 0;
-  imap.openBox('INBOX', false, (err, box) => {
-    if (err) {
-      logger.error({ err }, 'Failed to open INBOX');
-      reconnect();
-      return;
-    }
-    checkNewMail();
-    imap.on('mail', () => checkNewMail());
-  });
-}
-
-function reconnect() {
-  if (stopped) return;
+function scheduleReconnect(connection) {
+  clearInterval(pollTimer);
+  mailbox = null;
   try {
-    imap.removeAllListeners();
-    imap.end();
-  } catch {}
+    connection.end();
+  } catch {
+    // already closed
+  }
   reconnectAttempts++;
   const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), MAX_DELAY);
   reconnectTimer = setTimeout(connect, delay);
 }
 
-// Stops listening: no reconnects, the connection is closed, and emails already being saved
-// are finished first, so shutdown never leaves a half-processed reply.
+function onReady(connection, fail) {
+  reconnectAttempts = 0;
+  // Read-only: fetching never sets the \Seen flag, so people using the mailbox see no change.
+  connection.openBox(MAILBOX, true, (err, box) => {
+    if (err) {
+      fail('openBox', err);
+      return;
+    }
+    mailbox = imapMailbox(connection, box);
+    logger.info({ mailbox: mailbox.name }, 'Mailbox open');
+    connection.on('mail', () => runner.request());
+    pollTimer = setInterval(() => runner.request(), POLL_INTERVAL);
+    runner.request();
+  });
+}
+
+// node-imap's callback API → the promise-based mailbox interface mailSync.js expects.
+// search() and fetch() in node-imap work with UIDs.
+function imapMailbox(connection, box) {
+  return {
+    name: box.name || MAILBOX,
+    uidValidity: Number(box.uidvalidity),
+
+    search: (criteria) =>
+      new Promise((resolve, reject) => {
+        const query = criteria.since ? [['SINCE', criteria.since]] : [['UID', `${criteria.afterUid + 1}:*`]];
+        connection.search(query, (err, uids) => (err ? reject(err) : resolve(uids || [])));
+      }),
+
+    // The raw email as bytes. Decoding each network chunk to text separately would garble
+    // characters split across two chunks; mailparser decodes the whole message correctly.
+    fetchRaw: (uid) =>
+      new Promise((resolve, reject) => {
+        const chunks = [];
+        let fetchDone = false;
+        let messageDone = true; // stays true if the message no longer exists
+        const finish = () => fetchDone && messageDone && resolve(Buffer.concat(chunks));
+
+        const fetch = connection.fetch(uid, { bodies: '', markSeen: false });
+        fetch.on('message', (msg) => {
+          messageDone = false;
+          msg.on('body', (stream) => stream.on('data', (chunk) => chunks.push(chunk)));
+          msg.once('end', () => {
+            messageDone = true;
+            finish();
+          });
+        });
+        fetch.once('error', reject);
+        fetch.once('end', () => {
+          fetchDone = true;
+          finish();
+        });
+      }),
+  };
+}
+
+// Stops for good: no reconnects or polls, the current email is finished (the sync stops after
+// it), then the connection is closed.
 async function stopImapListener() {
   stopped = true;
   clearTimeout(reconnectTimer);
+  clearInterval(pollTimer);
+
+  await runner.idle();
 
   const connection = imap;
-  if (connection) {
-    connection.removeAllListeners();
-    connection.on('error', () => {}); // errors while closing are expected and harmless
-    if (connection.state !== 'disconnected') {
-      await new Promise((resolve) => {
-        connection.once('close', resolve);
-        connection.end();
-      });
-    }
-  }
-
-  await Promise.allSettled([...inFlight]);
-}
-
-function checkNewMail() {
-  if (!imap || imap.state !== 'authenticated') return;
-
-  const sinceDate = SERVICE_START_TIME.toUTCString();
-  imap.search(['UNSEEN', ['SINCE', sinceDate]], (err, results) => {
-    if (err || !results || results.length === 0) return;
-    const fetch = imap.fetch(results, { bodies: '', markSeen: true });
-    fetch.on('message', handleMessage);
-  });
-}
-
-function handleMessage(msg) {
-  let raw = '';
-  msg.on('body', (stream) => {
-    stream.on('data', (chunk) => {
-      raw += chunk.toString('utf8');
+  imap = null;
+  mailbox = null;
+  if (connection && connection.state !== 'disconnected') {
+    await new Promise((resolve) => {
+      connection.once('close', resolve);
+      connection.end();
     });
-  });
-  msg.once('end', () => {
-    const work = (async () => {
-      try {
-        const parsed = await simpleParser(raw);
-        await processEmail(parsed);
-      } catch (e) {
-        logger.error({ err: e }, 'Mail parse failed');
-      }
-    })();
-    inFlight.add(work);
-    work.finally(() => inFlight.delete(work));
-  });
-}
-
-async function processEmail(parsed) {
-  try {
-    const emailDate = parsed.date ? new Date(parsed.date) : new Date();
-    if (emailDate < SERVICE_START_TIME) return;
-
-    const from = parsed.from?.value?.[0]?.address;
-    if (!from) return;
-
-    const cleanReply = extractReplyOnly(parsed.text || '');
-
-    let referenceIds = [
-      ...normalizeMessageIds(parsed.inReplyTo),
-      ...normalizeMessageIds(parsed.references),
-    ];
-
-    referenceIds = [...new Set(referenceIds)];
-
-    logger.debug({ referenceCount: referenceIds.length }, 'Matching reply to a sent RFP');
-
-    if (referenceIds.length === 0) {
-      logger.warn('Reply has no In-Reply-To or References headers; ignored');
-      return;
-    }
-
-    const allRequests = await ProcurementRequest.findAll({
-      where: {
-        email_message_id: {
-          [Op.ne]: null,
-        },
-      },
-    });
-
-    const matchedRequest = findMatchingRequest(allRequests, referenceIds);
-
-    if (!matchedRequest) {
-      logger.warn('Reply does not reference any sent RFP; ignored');
-      return;
-    }
-
-    const savedReply = await EmailReply.create({
-      vendor_email: from,
-      subject: parsed.subject || '',
-      body: cleanReply,
-      received_at: emailDate,
-      procurement_request_id: matchedRequest.id,
-    });
-
-    logger.info({ rfpId: matchedRequest.id, replyId: savedReply.id }, 'Vendor reply saved');
-
-    // One job per reply. The job id makes BullMQ ignore a second job for the same reply.
-    await emailQueue.add(
-      'email-replies',
-      { reply_id: savedReply.id, proc_id: matchedRequest.id },
-      {
-        jobId: `reply-${savedReply.id}`,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-        removeOnFail: { age: 7 * 24 * 60 * 60 },
-      }
-    );
-  } catch (err) {
-    logger.error({ err }, 'Failed to process email');
   }
 }
 
-module.exports = { startImapListener, stopImapListener, processEmail };
+module.exports = { startImapListener, stopImapListener };

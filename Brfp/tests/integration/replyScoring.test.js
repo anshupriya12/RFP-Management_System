@@ -33,8 +33,14 @@ afterAll(async () => {
   await sequelize.close();
 });
 
+let replyCount = 0;
 const createReply = (vendor_email, body) =>
-  EmailReply.create({ vendor_email, body, procurement_request_id: rfp.id });
+  EmailReply.create({
+    message_id: `${vendor_email}-${++replyCount}@test.example`,
+    vendor_email,
+    body,
+    procurement_request_id: rfp.id,
+  });
 
 test('two replies to one RFP get two independent scores, including a 10', async () => {
   const first = await createReply('a@vendor.example', 'Full offer, all requirements met.');

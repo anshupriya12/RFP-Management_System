@@ -19,8 +19,16 @@ const EmailReply = sequelize.define(
     },
 
     subject: {
-      type: DataTypes.STRING,
+      type: DataTypes.TEXT,
       allowNull: true,
+    },
+
+    // The email's Message-ID (normalised), or "sha256:<hash of the raw email>" when it has none.
+    // UNIQUE: the same email is never stored twice. Rows from before P0.8 hold "legacy:<id>".
+    message_id: {
+      type: DataTypes.TEXT,
+      allowNull: false,
+      unique: 'email_replies_message_id_key',
     },
 
     body: {
@@ -43,6 +51,8 @@ const EmailReply = sequelize.define(
       allowNull: true,
     },
 
+    // pending → processing → completed | failed, or sender_mismatch (not scored: the sender is
+    // not one of the vendors the RFP was sent to).
     ai_status: {
       type: DataTypes.STRING,
       allowNull: false,

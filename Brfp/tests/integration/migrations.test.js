@@ -73,7 +73,7 @@ beforeAll(async () => {
   await recreateDatabases([SYNC_DB, MIGRATED_DB, PARTIAL_DB]);
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
-  ['vendorModel', 'conversationModel', 'EmailReply', 'procurementRequest', 'templateModal', 'index'].forEach((m) =>
+  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'procurementRequest', 'templateModal', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -109,29 +109,52 @@ test('up → down → up on an empty database ends with the same schema', async 
   expect(await schemaOf(migratedDb)).toEqual(before);
 });
 
-test('a database created by sync() before P0.6 is adopted, and its data is kept', async () => {
-  // The index is declared on the model now, so sync() creates it; the old code never did.
-  await syncDb.query('DROP INDEX email_replies_procurement_request_id');
-  await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
-  const migrator = createMigrator(syncDb);
+test('a database built by the app before P0.6 is adopted, and its data is kept', async () => {
+  // Before P0.6 the app built its tables with sync(); that schema is exactly 0001-baseline
+  // (proved when P0.6 was written). Rebuild it that way, with no migration history.
+  await syncDb.query('DROP SCHEMA public CASCADE');
+  await syncDb.query('CREATE SCHEMA public');
+  await createMigrator(syncDb).up({ to: '0001-baseline.js' });
+  await syncDb.query('DROP TABLE "SequelizeMeta"');
 
-  const applied = await migrator.up();
+  await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
+  await syncDb.query(`
+    INSERT INTO email_replies (vendor_email, subject, body, received_at, "createdAt", "updatedAt")
+    VALUES ('sales@acme.example', 'Re: RFP', 'Our offer', now(), now(), now()),
+           ('sales@acme.example', 'Re: RFP', 'Our offer', now(), now(), now())`); // a duplicate, as the old code could store
+
+  const applied = await createMigrator(syncDb).up();
 
   expect(applied.map((m) => m.name)).toEqual([
     '0001-baseline.js',
     '0002-index-email-replies-procurement-request-id.js',
+    '0003-reliable-mail-ingestion.js',
   ]);
   expect(await Vendor.count()).toBe(1);
+  const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
+    type: Sequelize.QueryTypes.SELECT,
+  });
+  expect(replies.map((r) => r.message_id)).toEqual(replies.map((r) => `legacy:${r.id}`));
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
+});
+
+test('undoing 0003 is refused once replies carry real Message-IDs', async () => {
+  const migrator = createMigrator(syncDb);
+  await syncDb.query(`UPDATE email_replies SET message_id = 'real-1@vendor.example' WHERE id = (SELECT min(id) FROM email_replies)`);
+
+  await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0003: 1 reply\(ies\) have a real Message-ID/);
+  expect((await migrator.executed()).map((m) => m.name)).toContain('0003-reliable-mail-ingestion.js');
+
+  await syncDb.query(`UPDATE email_replies SET message_id = 'legacy:' || id`);
 });
 
 test('undoing the baseline is refused while tables hold data', async () => {
   const migrator = createMigrator(syncDb);
 
-  await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "vendors" has 1 row/);
+  await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0002 (the index) was undone before the baseline refused; up() puts it back.
+  // 0003 and 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));

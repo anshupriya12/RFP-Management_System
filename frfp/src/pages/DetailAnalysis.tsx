@@ -23,7 +23,10 @@ function DetailAnalysis() {
     fetchReplies();
   }, [id]);
 
-  const maxScore = Math.max(...replies.map((r: any) => Number(r.ai_score || 0)));
+  // Only scored replies can be "best"; with no scores yet (or only unscored replies such as an
+  // uninvited sender's), no reply gets the badge.
+  const scored: any[] = replies.filter((r: any) => r.ai_status === 'completed' && r.ai_score != null);
+  const maxScore = scored.length ? Math.max(...scored.map((r: any) => Number(r.ai_score))) : null;
 
   if (loading) {
     return <div className="p-6">Loading replies...</div>;
@@ -40,7 +43,7 @@ function DetailAnalysis() {
       ) : (
         <div className="space-y-6">
           {replies.map((reply: any) => {
-            const isBest = Number(reply.ai_score || 0) === maxScore;
+            const isBest = scored.includes(reply) && Number(reply.ai_score) === maxScore;
 
             return (
               <div
@@ -75,11 +78,18 @@ function DetailAnalysis() {
                               ? 'bg-yellow-100 text-yellow-700'
                               : reply.ai_status === 'failed'
                                 ? 'bg-red-100 text-red-700'
-                                : 'bg-gray-100 text-gray-600'
+                                : reply.ai_status === 'sender_mismatch'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-gray-100 text-gray-600'
                         }
                       `}
+                      title={
+                        reply.ai_status === 'sender_mismatch'
+                          ? 'This reply came from an address the RFP was not sent to, so it was not scored.'
+                          : undefined
+                      }
                     >
-                      {reply.ai_status || 'pending'}
+                      {reply.ai_status === 'sender_mismatch' ? 'Sender not invited' : reply.ai_status || 'pending'}
                     </span>
                   </div>
                 </div>

@@ -1,0 +1,10 @@
+From: Newsletter <news@shop.example>
+To: procurement@buyer.example
+Subject: Re: Your order
+Date: Tue, 22 Dec 2026 15:00:00 +0000
+Message-ID: <news-1@shop.example>
+In-Reply-To: <order-555@shop.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Your order has shipped.

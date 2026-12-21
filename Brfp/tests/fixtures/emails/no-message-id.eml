@@ -1,0 +1,9 @@
+From: Acme Sales <sales@acme.example>
+To: procurement@buyer.example
+Subject: Re: Request For Proposal
+Date: Tue, 22 Dec 2026 16:00:00 +0000
+In-Reply-To: <rfp-1@buyer.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Updated offer: $880 per unit.

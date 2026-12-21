@@ -3,6 +3,8 @@ const {
   normalizeMessageId,
   normalizeMessageIds,
   extractReplyOnly,
+  emailIdentity,
+  isInvitedSender,
   findMatchingRequest,
 } = require('../../src/utils/emailParsing');
 
@@ -82,16 +84,69 @@ describe('extractReplyOnly', () => {
     expect(extractReplyOnly(undefined)).toBe('');
   });
 
-  // Known bug, fixed in roadmap task P0.8: any line starting with "On " is treated as a quote header.
-  test.failing('does not cut a normal sentence that starts with "On"', () => {
+  test('does not cut a normal sentence that starts with "On"', () => {
     const text = 'Thanks.\nOn pricing, we offer $1,100 per unit.';
     expect(extractReplyOnly(text)).toBe(text);
   });
 
-  // Known bug, fixed in roadmap task P0.8: separators are tried in list order, not by position.
-  test.failing('cuts at the earliest quote marker in the text', () => {
+  test('cuts at the earliest quote marker in the text', () => {
     const text = 'Offer: $900 per unit.\n> earlier message\nOn Mon, Buyer wrote:\n> older';
     expect(extractReplyOnly(text)).toBe('Offer: $900 per unit.');
+  });
+
+  test('keeps a line starting with "On" even when the message also has a real quote header', () => {
+    const text =
+      'Price: $900.\nOn delivery we install and train your staff.\n\nOn Mon, 21 Dec 2026 at 10:00, Buyer <b@x.example> wrote:\n> Please quote';
+    expect(extractReplyOnly(text)).toBe('Price: $900.\nOn delivery we install and train your staff.');
+  });
+
+  test('recognises a quote header that the mail client wrapped over two lines', () => {
+    const text = 'Agreed.\n\nOn Mon, 21 Dec 2026 at 10:00, Procurement Team\n<procurement@buyer.example> wrote:\n> Please quote';
+    expect(extractReplyOnly(text)).toBe('Agreed.');
+  });
+
+  test('cuts at an Outlook From/Sent block', () => {
+    const text =
+      'Quote attached: $1,050 per unit.\n\n________________________________\nFrom: Buyer <b@x.example>\nSent: Monday, 21 December 2026 10:00\nTo: Vendor\nSubject: RFP';
+    expect(extractReplyOnly(text)).toBe('Quote attached: $1,050 per unit.\n\n________________________________');
+  });
+
+  test('keeps inline answers between quoted lines', () => {
+    const text = '> Price per unit?\n$900\n> Delivery time?\n30 days';
+    expect(extractReplyOnly(text)).toBe(text);
+  });
+
+  test('keeps everything when the message is only quoted text', () => {
+    expect(extractReplyOnly('> only a quote')).toBe('> only a quote');
+  });
+
+  test('handles Windows line endings', () => {
+    expect(extractReplyOnly('Yes.\r\n\r\nOn Mon, Buyer wrote:\r\n> q')).toBe('Yes.');
+  });
+});
+
+describe('emailIdentity', () => {
+  test('uses the normalised Message-ID', () => {
+    expect(emailIdentity('<ABC@Vendor.Example>', Buffer.from('x'))).toBe('abc@vendor.example');
+  });
+
+  test('falls back to a hash of the raw email, the same for the same bytes', () => {
+    const a = emailIdentity(undefined, Buffer.from('raw email'));
+    expect(a).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(emailIdentity('', Buffer.from('raw email'))).toBe(a);
+    expect(emailIdentity(undefined, Buffer.from('other email'))).not.toBe(a);
+  });
+});
+
+describe('isInvitedSender', () => {
+  test('matches an invited vendor address, ignoring case and spaces', () => {
+    expect(isInvitedSender('Sales@Acme.Example', [' sales@acme.example '])).toBe(true);
+  });
+
+  test('rejects anyone else, and bad input', () => {
+    expect(isInvitedSender('ceo@acme.example', ['sales@acme.example'])).toBe(false);
+    expect(isInvitedSender(undefined, ['sales@acme.example'])).toBe(false);
+    expect(isInvitedSender('sales@acme.example', null)).toBe(false);
   });
 });
 

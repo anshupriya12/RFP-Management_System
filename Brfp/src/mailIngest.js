@@ -5,10 +5,14 @@ const { runProcess } = require('./process/lifecycle');
 
 runProcess({
   name: 'mail-ingest',
-  start: async () => {
+  start: async (logger) => {
     const connection = require('./config/redis');
     const emailQueue = require('./queue/emailQueue');
     const { startImapListener, stopImapListener } = require('./services/imapService');
+    const { requeuePendingReplies } = require('./queue/replyJobs');
+
+    const requeued = await requeuePendingReplies();
+    if (requeued) logger.info({ replies: requeued }, 'Queued replies that were still waiting to be scored');
 
     startImapListener();
 

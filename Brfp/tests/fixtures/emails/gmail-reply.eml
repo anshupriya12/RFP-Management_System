@@ -1,0 +1,30 @@
+From: Acme Sales <sales@acme.example>
+To: procurement@buyer.example
+Subject: Re: Request For Proposal
+Date: Tue, 22 Dec 2026 09:15:00 +0000
+Message-ID: <CAgmail-111@mail.gmail.com>
+In-Reply-To: <rfp-1@buyer.example>
+References: <rfp-1@buyer.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="000000000000abc"
+
+--000000000000abc
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+We can supply 50 laptops at $900 per unit, delivery in 21 days.
+On delivery we also install and train your staff.
+
+On Mon, 21 Dec 2026 at 10:00, Procurement Team <procurement@buyer.example>=
+ wrote:
+
+> Please quote for 50 laptops with 16 GB RAM.
+>
+
+--000000000000abc
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr">We can supply 50 laptops at $900 per unit, delivery in 21 days.<br>On delivery we also install and train your staff.</div><br><div class=3D"gmail_quote">On Mon, 21 Dec 2026 at 10:00, Procurement Team wrote:<blockquote>Please quote for 50 laptops with 16 GB RAM.</blockquote></div>
+
+--000000000000abc--
