@@ -4,6 +4,15 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.6 — Database migrations
+- **The schema is now managed by migrations** (`Brfp/migrations/`, run with Umzug) instead of `sequelize.sync({ alter: true })` at every server start, which could silently change or drop columns.
+- `npm run db:migrate`, `db:migrate:undo` and `db:status`. The API refuses to start while migrations are pending, with a message saying which command to run.
+- `0001-baseline`: exactly the schema the app created before. Existing databases built by the old startup sync are adopted unchanged; undoing the baseline is refused while any table holds data.
+- `0002`: index on `email_replies.procurement_request_id` (replies are always looked up by RFP).
+- Integration tests build their database with the migrations; a new test fails if the models and the migrated schema ever differ.
+- Dependencies: `umzug` added; `semver` 7.x pinned to ≥7.8.6 via `overrides` (fixes a ReDoS advisory that came in through umzug's CLI dependencies).
+- `email_replies.message_id` moved to P0.8, which is when replies start storing it.
+
 ### P0.5 — Central error handling, validation and structured logging
 - **No internal errors reach clients.** One error handler builds every error response: `{ success: false, message, code, requestId }`, plus `errors: [{ field, message }]` for validation. The 10 `error: error.message` leaks are gone; details are logged with the request id.
 - **Every route that takes input is validated with Zod** (`validators/`). Bad input now gets 400 with field errors instead of reaching the database (e.g. `GET /get-procurements/abc` was a 500 with a Postgres message).

@@ -27,7 +27,12 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 - They run against a **separate database, `rfp_test`**, in the same PostgreSQL container. `tests/support/integrationGlobalSetup.js` creates it if it is missing.
 - The harness **refuses any database whose name does not end in `_test`**, because the tests drop and recreate every table. Your development database `rfp` is never touched.
 - `tests/support/integrationEnv.js` sets `DB_*` before the app loads. dotenv never overrides variables that are already set, so a developer's `Brfp/.env` cannot point the tests at real data.
-- Until migrations arrive (P0.6), the schema is created with `sequelize.sync({ force: true })` **on the test database only**. After P0.6 the tests will run the migrations instead, so the migrations themselves are tested.
+- The integration global setup resets the `rfp_test` schema and runs the real migrations, so every run also tests them. No test uses `sync()` to build the test database.
+- `migrations.test.js` uses throwaway databases (`rfp_mig_*_test`) and checks that:
+  - the migrated schema (columns, types, defaults, constraints, indexes) is identical to what the models describe, so a model change without a migration fails;
+  - up → down → up on an empty database returns to the same schema;
+  - a database created by `sync()` before P0.6 is adopted with its data;
+  - undoing the baseline is refused while tables hold data, and a partial schema is not touched.
 - Overrides: `TEST_DB_NAME`, `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER`, `TEST_DB_PASSWORD`, `TEST_DB_ADMIN_DATABASE`. The defaults match `docker-compose.yml`.
 
 ### Frontend tests

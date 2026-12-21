@@ -62,12 +62,25 @@ The database values in `Brfp/.env.example` already match `docker-compose.yml`; f
 Optional: `GEMINI_SCORING_MODEL`, `SMTP_SECURE` (defaults to true on port 465). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
 
 
-### d. Start the email worker
+### d. Create the database tables
+
+The schema is managed by migrations in `Brfp/migrations/`. Run them once after setup, and again whenever you pull new ones (the API refuses to start while any are pending):
+
+`cd Brfp`
+`npm run db:migrate`
+
+`npm run db:status` lists applied and pending migrations; `npm run db:migrate:undo` reverts the latest one. A database created by an older version of the app (which built tables at startup) is adopted without changes.
+
+### e. Start the email worker
 
 `npm run worker`
 
-### e. How to Run Everything Locally
+### f. How to Run Everything Locally
 Start PostgreSQL and Redis `docker compose up -d`
+
+Apply database migrations
+`cd Brfp`
+`npm run db:migrate`
 
 Start Email Worker
 `cd Brfp`
