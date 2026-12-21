@@ -42,4 +42,16 @@ function smtpConfig() {
   };
 }
 
-module.exports = { corsOrigins, redisUrl, imapConfig, smtpConfig };
+// Outgoing RFP emails (P1.4). From is the SMTP account. Replies go to the same mailbox with a
+// "+rfp-<token>" plus-address when MAIL_REPLY_PLUS_ADDRESSING is not 'false' (turn it off for
+// mail providers without plus-addressing). The worker sends at most MAIL_SEND_PER_MINUTE emails.
+function mailConfig() {
+  const perMinute = Number(process.env.MAIL_SEND_PER_MINUTE || 20);
+  return {
+    from: process.env.SMTP_USER,
+    replyPlusAddressing: process.env.MAIL_REPLY_PLUS_ADDRESSING !== 'false',
+    sendPerMinute: Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 20,
+  };
+}
+
+module.exports = { corsOrigins, redisUrl, imapConfig, smtpConfig, mailConfig };

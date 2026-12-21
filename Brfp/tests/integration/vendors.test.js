@@ -2,8 +2,6 @@
 // The chat-style flow is replaced by a validated form in roadmap task P1.11;
 // these tests describe today's behaviour so that replacement can be checked against it.
 
-// mailService opens an SMTP connection as soon as it is loaded, so replace it.
-jest.mock('../../src/services/mailService', () => jest.fn());
 
 const app = require('../../src/app');
 const { closeSessionStore } = require('../../src/config/session');

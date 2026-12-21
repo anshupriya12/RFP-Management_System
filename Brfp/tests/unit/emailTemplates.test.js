@@ -1,4 +1,4 @@
-const { buildRfpEmailTemplate, escapeHtml, formatValue } = require('../../src/utils/emailTemplates');
+const { buildRfpEmailTemplate, buildRfpEmailText, escapeHtml, formatValue } = require('../../src/utils/emailTemplates');
 
 describe('escapeHtml', () => {
   test('escapes the five HTML-significant characters', () => {
@@ -63,5 +63,38 @@ describe('buildRfpEmailTemplate', () => {
   test('never sends the internal budget to vendors', () => {
     expect(html).not.toContain('4200000');
     expect(html).not.toContain('INR');
+  });
+});
+
+describe('buildRfpEmailText', () => {
+  const text = buildRfpEmailText('Acme', {
+    reference: 'RFP-2026-0007',
+    title: 'Laptops',
+    submission_deadline: '2026-12-31',
+    budget_amount: 4200000,
+    currency: 'INR',
+    sections: [
+      { key: 'scope_of_work', title: 'Scope of work', content: 'Supply 50 laptops.', source: 'ai' },
+      { key: 'overview', title: 'Overview', content: null, source: 'ai' },
+    ],
+    requirements: [
+      { description: 'RAM', comparator: '>=', target_value: 32, unit: 'GB', is_mandatory: true },
+      { description: 'Carry case', comparator: null, target_value: null, unit: null, is_mandatory: false },
+    ],
+  });
+
+  test('has the same content as the HTML email, as plain text', () => {
+    expect(text).toContain('Hello Acme,');
+    expect(text).toContain('RFP-2026-0007: Laptops');
+    expect(text).toContain('Submission deadline: 2026-12-31');
+    expect(text).toContain('SCOPE OF WORK\nSupply 50 laptops.');
+    expect(text).toContain('1. RAM (at least 32 GB) [Mandatory]');
+    expect(text).toContain('2. Carry case [Optional]');
+    expect(text).not.toMatch(/<[a-z]/i);
+  });
+
+  test('leaves out empty sections and the internal budget', () => {
+    expect(text).not.toContain('OVERVIEW');
+    expect(text).not.toMatch(/4200000|4,200,000|INR/);
   });
 });

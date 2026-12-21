@@ -151,8 +151,44 @@ function buildRfpEmailTemplate(vendorName, rfp) {
 `;
 }
 
+// The plain-text version of the same email (P1.4), for mail clients that do not show HTML and
+// for spam filters, which distrust HTML-only mail. Plain text needs no escaping.
+function buildRfpEmailText(vendorName, rfp) {
+  const lines = [
+    `Hello ${vendorName},`,
+    '',
+    'You are invited to submit your proposal for the following procurement request.',
+    '',
+    `${rfp.reference || ''}: ${rfp.title || ''}`,
+  ];
+  if (rfp.submission_deadline) lines.push(`Submission deadline: ${rfp.submission_deadline}`);
+
+  for (const s of (rfp.sections || []).filter((sec) => sec.content)) {
+    lines.push('', s.title.toUpperCase(), s.content);
+  }
+
+  if (rfp.requirements?.length) {
+    lines.push('', 'REQUIREMENTS');
+    rfp.requirements.forEach((r, i) => {
+      const target = requirementTarget(r);
+      lines.push(`${i + 1}. ${r.description}${target ? ` (${target})` : ''} [${r.is_mandatory ? 'Mandatory' : 'Optional'}]`);
+    });
+  }
+
+  lines.push(
+    '',
+    'Please reply to this email with your proposal, quoting the reference above.',
+    'If you have any questions, feel free to contact us.',
+    '',
+    'Regards,',
+    'AI Procurement Team'
+  );
+  return lines.join('\n');
+}
+
 module.exports = {
   buildRfpEmailTemplate,
+  buildRfpEmailText,
   escapeHtml,
   formatValue,
 };

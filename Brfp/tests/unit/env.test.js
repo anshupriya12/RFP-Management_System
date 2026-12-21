@@ -1,8 +1,8 @@
 const fs = require('fs');
 const path = require('path');
-const { corsOrigins, redisUrl, imapConfig, smtpConfig } = require('../../src/config/env');
+const { corsOrigins, redisUrl, imapConfig, smtpConfig, mailConfig } = require('../../src/config/env');
 
-const KEYS = ['CORS_ORIGIN', 'REDIS_URL', 'IMAP_HOST', 'IMAP_PORT', 'SMTP_PORT', 'SMTP_SECURE'];
+const KEYS = ['CORS_ORIGIN', 'REDIS_URL', 'IMAP_HOST', 'IMAP_PORT', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'MAIL_REPLY_PLUS_ADDRESSING', 'MAIL_SEND_PER_MINUTE'];
 let saved;
 beforeEach(() => {
   saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -40,6 +40,18 @@ test('SMTP_SECURE overrides the port-based default', () => {
   process.env.SMTP_PORT = '587';
   process.env.SMTP_SECURE = 'true';
   expect(smtpConfig().secure).toBe(true);
+});
+
+test('outgoing mail settings: plus-addressing on and 20 emails a minute unless configured', () => {
+  expect(mailConfig()).toEqual({ from: undefined, replyPlusAddressing: true, sendPerMinute: 20 });
+
+  process.env.SMTP_USER = 'buyer@company.example';
+  process.env.MAIL_REPLY_PLUS_ADDRESSING = 'false';
+  process.env.MAIL_SEND_PER_MINUTE = '5';
+  expect(mailConfig()).toEqual({ from: 'buyer@company.example', replyPlusAddressing: false, sendPerMinute: 5 });
+
+  process.env.MAIL_SEND_PER_MINUTE = 'lots';
+  expect(mailConfig().sendPerMinute).toBe(20);
 });
 
 test('IMAP certificate checking is never switched off', () => {

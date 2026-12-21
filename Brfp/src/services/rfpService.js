@@ -52,47 +52,24 @@ async function createRfp({ userPrompt, templateFields = {}, sections, createdBy,
   });
 }
 
-// Records the outcome of sending an RFP to each vendor: one invitation row per (RFP, vendor),
-// updated on a resend. `sent`: [{ vendorId, messageId }], `failed`: [{ vendorId, errorCode }].
-// A failed resend does not undo an earlier successful send, and a vendor who already replied
-// stays `responded`.
-async function recordSendResults(rfp, { sent, failed }) {
-  await sequelize.transaction(async (transaction) => {
-    const existing = await RfpInvitation.findAll({
-      where: { rfp_id: rfp.id, vendor_id: [...sent, ...failed].map((r) => r.vendorId) },
-      transaction,
-    });
-    const byVendor = new Map(existing.map((inv) => [inv.vendor_id, inv]));
-    const now = new Date();
-
-    for (const { vendorId, messageId } of sent) {
-      const invitation = byVendor.get(vendorId);
-      const changes = {
-        status: invitation?.status === 'responded' ? 'responded' : 'sent',
-        outbound_message_id: messageId,
-        sent_at: now,
-        error_code: null,
-      };
-      if (invitation) await invitation.update(changes, { transaction });
-      else await RfpInvitation.create({ rfp_id: rfp.id, vendor_id: vendorId, ...changes }, { transaction });
-    }
-
-    for (const { vendorId, errorCode } of failed) {
-      const invitation = byVendor.get(vendorId);
-      if (!invitation) {
-        await RfpInvitation.create(
-          { rfp_id: rfp.id, vendor_id: vendorId, status: 'failed', error_code: errorCode },
-          { transaction }
-        );
-      } else if (['queued', 'failed'].includes(invitation.status)) {
-        await invitation.update({ status: 'failed', error_code: errorCode }, { transaction });
-      }
-    }
-
-    if (sent.length && ['draft', 'approved'].includes(rfp.status)) {
-      await rfp.update({ status: 'sent' }, { transaction });
-    }
-  });
+// Adds a vendor address and a Message-ID to the RFP's sent_vendors / email_message_id lists,
+// which mail matching still reads until P1.5. One UPDATE that reads and writes the row, so two
+// invitations finishing at the same moment cannot overwrite each other's entry (a separate
+// read and write could). Entries already present are not added twice.
+async function recordLegacyRecipient(rfpId, email, messageId, { transaction } = {}) {
+  await sequelize.query(
+    `UPDATE procurement_requests SET
+       sent_vendors = (CASE
+         WHEN COALESCE(sent_vendors::jsonb, '[]'::jsonb) @> jsonb_build_array(CAST(:email AS text))
+         THEN COALESCE(sent_vendors::jsonb, '[]'::jsonb)
+         ELSE COALESCE(sent_vendors::jsonb, '[]'::jsonb) || jsonb_build_array(CAST(:email AS text)) END)::json,
+       email_message_id = (CASE
+         WHEN COALESCE(email_message_id::jsonb, '[]'::jsonb) @> jsonb_build_array(CAST(:messageId AS text))
+         THEN COALESCE(email_message_id::jsonb, '[]'::jsonb)
+         ELSE COALESCE(email_message_id::jsonb, '[]'::jsonb) || jsonb_build_array(CAST(:messageId AS text)) END)::json
+     WHERE id = :rfpId`,
+    { replacements: { rfpId, email, messageId }, transaction }
+  );
 }
 
 // The invitation of `rfpId` sent to the vendor with this address, or null.
@@ -106,4 +83,4 @@ async function findInvitation(rfpId, email) {
   return RfpInvitation.findOne({ where: { rfp_id: rfpId, vendor_id: vendors.map((v) => v.id) } });
 }
 
-module.exports = { formatReference, titleFrom, createRfp, recordSendResults, findInvitation };
+module.exports = { formatReference, titleFrom, createRfp, recordLegacyRecipient, findInvitation };

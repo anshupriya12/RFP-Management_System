@@ -148,6 +148,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0004-users-and-sessions.js',
     '0005-data-model-v2.js',
     '0006-rfp-drafting.js',
+    '0007-invitation-sending.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -191,7 +192,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0006 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0007 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -307,5 +308,22 @@ describe('0005 data model v2', () => {
 
     await migrator.up(); // and the backfill gives the same result again
     expect(await select('SELECT count(*)::int AS n FROM rfp_invitations')).toEqual([{ n: 2 }]);
+  });
+
+  test('0007: undo is refused while an invitation is being sent, and keeps the other statuses', async () => {
+    const migrator = createMigrator(db);
+    await db.query(`UPDATE rfp_invitations SET status = 'sending' WHERE vendor_id = 2`);
+    await expect(migrator.down({ to: '0007-invitation-sending.js' })).rejects.toThrow(/Refusing to undo 0007: 1 invitation/);
+
+    await db.query(`UPDATE rfp_invitations SET status = 'failed' WHERE vendor_id = 2`);
+    await migrator.down({ to: '0007-invitation-sending.js' });
+    expect(await select('SELECT vendor_id, status FROM rfp_invitations ORDER BY vendor_id')).toEqual([
+      { vendor_id: 1, status: 'responded' },
+      { vendor_id: 2, status: 'failed' },
+    ]);
+    await expect(db.query(`UPDATE rfp_invitations SET status = 'sending'`)).rejects.toThrow(/invalid input value for enum/);
+
+    await migrator.up();
+    await db.query(`UPDATE rfp_invitations SET status = 'sending' WHERE vendor_id = 2`);
   });
 });

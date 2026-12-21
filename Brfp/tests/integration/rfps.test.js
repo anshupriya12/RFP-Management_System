@@ -16,6 +16,9 @@ const AuditLog = require('../../src/models/AuditLog');
 const Vendor = require('../../src/models/vendorModel');
 const sendMail = require('../../src/services/mailService');
 const { draftQueue, closeDraftQueue } = require('../../src/queue/draftQueue');
+const { invitationQueue, closeInvitationQueue } = require('../../src/queue/invitationQueue');
+const { processInvitationJob } = require('../../src/workers/sendInvitation');
+const RfpInvitation = require('../../src/models/RfpInvitation');
 const { processDraftJob, handleFailedDraftJob } = require('../../src/workers/rfpDrafting');
 const { createRfp, formatReference, titleFrom } = require('../../src/services/rfpService');
 const { timing } = require('../../src/ai/client');
@@ -47,6 +50,7 @@ let buyer;
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
   await draftQueue().obliterate({ force: true });
+  await invitationQueue().obliterate({ force: true });
   mockGenerateContent.mockReset();
   sendMail.mockReset().mockImplementation(async ({ to }) => `<msg-${to}>`);
   buyer = await loginAs(app, 'buyer');
@@ -54,6 +58,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   await closeDraftQueue();
+  await closeInvitationQueue();
   await closeSessionStore();
   await sequelize.close();
 });
@@ -264,14 +269,17 @@ describe('approval', () => {
     const id = await draftedRfp();
     const vendor = await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
 
-    const early = await buyer.post('/api/v1/send-email').send({ rfp_id: id, vendor_ids: [vendor.id] });
+    const send = () => buyer.post(`/api/v1/rfps/${id}/invitations`).send({ vendor_ids: [vendor.id] });
+    const early = await send();
     expect(early.status).toBe(409);
     expect(early.body.code).toBe('RFP_NOT_APPROVED');
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(await RfpInvitation.count()).toBe(0);
 
     await makeReady(id);
     await buyer.post(`/api/v1/rfps/${id}/approve`).send({});
-    expect((await buyer.post('/api/v1/send-email').send({ rfp_id: id, vendor_ids: [vendor.id] })).status).toBe(200);
+    expect((await send()).status).toBe(202);
+    const [invitation] = await RfpInvitation.findAll();
+    await processInvitationJob({ id: 'test', data: { invitation_id: invitation.id }, attemptsMade: 0, opts: { attempts: 3 } });
 
     const { html } = sendMail.mock.calls[0][0];
     expect(html).toContain('50 business laptops');

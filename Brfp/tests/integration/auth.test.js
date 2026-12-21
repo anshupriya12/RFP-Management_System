@@ -1,5 +1,5 @@
 // Authentication and roles against the real database and session store (PostgreSQL).
-// Only SMTP is mocked; the logger writes to memory so tests can check what is logged.
+// SMTP is mocked (nothing here sends); the logger writes to memory so tests can check what is logged.
 jest.mock('../../src/services/mailService', () => jest.fn());
 jest.mock('../../src/utils/logger', () => {
   const pino = require('pino');
@@ -123,7 +123,7 @@ describe('session', () => {
     const buyer = await loginAs(app, 'buyer');
     const cookie = (await login('buyer@test.example')).headers['set-cookie'][0].split(';')[0];
 
-    const res = await request(app).post('/api/v1/send-email').set('Cookie', cookie).send({ rfp_id: 1, vendor_ids: [1] });
+    const res = await request(app).post('/api/v1/rfps/1/invitations').set('Cookie', cookie).send({ vendor_ids: [1] });
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('CSRF_CHECK_FAILED');
 
@@ -150,7 +150,8 @@ describe('who may use which route', () => {
     ['post', '/api/v1/rfps/1/answers', ['buyer']],
     ['post', '/api/v1/rfps/1/redraft', ['buyer']],
     ['post', '/api/v1/rfps/1/approve', ['buyer']],
-    ['post', '/api/v1/send-email', ['buyer']],
+    ['get', '/api/v1/rfps/1/invitations', ['buyer', 'evaluator']],
+    ['post', '/api/v1/rfps/1/invitations', ['buyer']],
     ['get', '/api/v1/get-procurements', ['buyer', 'evaluator']],
     ['get', '/api/v1/get-procurements/1', ['buyer', 'evaluator']],
     ['get', '/api/v1/users', []],

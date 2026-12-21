@@ -1,8 +1,9 @@
 // The RFP editing and approval workflow (P1.3). Controllers stay thin; the rules live here.
 //
-//   draft ──approve──▶ approved ──send──▶ sent
+//   draft ──approve──▶ approved ──first invitation sent──▶ sent
 //     ▲                   │
-//     └──── any edit ─────┘   (approval is withdrawn and audited)
+//     └──── any edit ─────┘   (approval is withdrawn and audited; refused while invitations
+//                              are queued or sending, P1.4)
 //
 // While the AI is drafting (ai_draft_status pending/processing) the RFP cannot be edited, so a
 // draft never overwrites a change made at the same time. After sending it cannot be edited at all.
@@ -15,6 +16,7 @@ const { createRfp } = require('./rfpService');
 const { audit } = require('./auditService');
 const { DEFAULT_CRITERIA, normalizeSections, isClosed, CRITERIA_KEYS } = require('./rfpContent');
 const { queueDraft } = require('../queue/draftQueue');
+const { sendingInProgress } = require('./invitationService');
 
 const EDITABLE = ['draft', 'approved'];
 const REQUIREMENT_FIELDS = ['category', 'description', 'is_mandatory', 'metric_key', 'comparator', 'target_value', 'unit'];
@@ -114,6 +116,10 @@ async function edit(id, user, change) {
   return sequelize.transaction(async (transaction) => {
     const rfp = await findRfp(id, { transaction, lock: transaction.LOCK.UPDATE });
     assertEditable(rfp);
+    // Emails being sent show the approved text: it must not change under them (P1.4).
+    if (await sendingInProgress(rfp.id, { transaction })) {
+      throw new AppError(409, 'SENDING_IN_PROGRESS', 'This RFP is being sent to vendors. Wait until sending finishes.');
+    }
     await change(rfp, transaction);
     if (rfp.status === 'approved') {
       await rfp.update({ status: 'draft', approved_by: null, approved_at: null }, { transaction });

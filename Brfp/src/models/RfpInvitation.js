@@ -21,7 +21,7 @@ const RfpInvitation = sequelize.define(
       onUpdate: 'CASCADE',
     },
     status: {
-      type: DataTypes.ENUM('queued', 'sent', 'failed', 'responded'),
+      type: DataTypes.ENUM('queued', 'sending', 'sent', 'failed', 'responded'),
       allowNull: false,
       defaultValue: 'queued',
     },

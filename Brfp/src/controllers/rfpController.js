@@ -1,4 +1,5 @@
 const workflow = require('../services/rfpWorkflow');
+const invitations = require('../services/invitationService');
 
 const ok = (res, message, data, status = 200) => res.status(status).json({ success: true, message, data });
 
@@ -47,4 +48,13 @@ const approve = async (req, res) => {
   ok(res, 'RFP approved', await withChecks(req.params.id));
 };
 
-module.exports = { create, list, get, update, putRequirements, putCriteria, answer, redraft, approve };
+const listInvitations = async (req, res) => ok(res, 'Invitations', await invitations.listInvitations(req.params.id));
+
+// 202: the emails are sent by the worker; the editor polls listInvitations for the result.
+const sendInvitations = async (req, res) => {
+  const result = await invitations.sendInvitations(req.params.id, req.user, req.body.vendor_ids);
+  const message = result.queued.length ? 'Sending started' : 'Nothing to send: these vendors already have this RFP';
+  ok(res, message, result, result.queued.length ? 202 : 200);
+};
+
+module.exports = { create, list, get, update, putRequirements, putCriteria, answer, redraft, approve, listInvitations, sendInvitations };

@@ -3,6 +3,8 @@ const connection = require('../config/redis');
 const { aiConfig } = require('../ai/config');
 const { processReplyJob, handleFailedJob } = require('./replyAnalysis');
 const { processDraftJob, handleFailedDraftJob } = require('./rfpDrafting');
+const { processInvitationJob, handleFailedInvitationJob } = require('./sendInvitation');
+const { mailConfig } = require('../config/env');
 const logger = require('../utils/logger').child({ module: 'worker' });
 
 // Creates the BullMQ worker that scores vendor replies. Started by src/worker.js.
@@ -44,4 +46,21 @@ function createDraftWorker({ concurrency = 2 } = {}) {
   return worker;
 }
 
-module.exports = { createWorker, createDraftWorker };
+// Sends RFP invitation emails (P1.4). Its own limiter keeps within the mail provider's sending
+// limits (Gmail allows about 500 a day), separate from the AI limit.
+function createInvitationWorker({ concurrency = 2 } = {}) {
+  const worker = new Worker('rfp-invitations', processInvitationJob, {
+    connection,
+    concurrency,
+    limiter: { max: mailConfig().sendPerMinute, duration: 60_000 },
+  });
+  worker.on('failed', (job, err) => {
+    handleFailedInvitationJob(job, err).catch((e) =>
+      logger.error({ err: e, jobId: job?.id }, 'Could not record invitation failure')
+    );
+  });
+  worker.on('error', (err) => logger.error({ err }, 'Invitation worker error'));
+  return worker;
+}
+
+module.exports = { createWorker, createDraftWorker, createInvitationWorker };

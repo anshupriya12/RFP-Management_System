@@ -10,7 +10,6 @@ jest.mock('../../src/utils/logger', () => {
   logger.lines = lines;
   return logger;
 });
-jest.mock('../../src/services/mailService', () => jest.fn());
 // The real AI gateway and prompts run; only the Gemini SDK and the ai_calls table are mocked.
 const mockGenerateContent = jest.fn();
 jest.mock('@google/genai', () => ({
@@ -23,7 +22,7 @@ jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), cre
 jest.mock('../../src/queue/draftQueue', () => ({ queueDraft: jest.fn() }));
 // The models are plain mocks here, so the associations between them are skipped.
 jest.mock('../../src/models/index', () => ({}));
-jest.mock('../../src/services/rfpService', () => ({ createRfp: jest.fn(), recordSendResults: jest.fn() }));
+jest.mock('../../src/services/rfpService', () => ({ createRfp: jest.fn() }));
 jest.mock('../../src/models/RfpRequirement', () => ({ findAll: jest.fn() }));
 jest.mock('../../src/models/EvaluationCriterion', () => ({ findAll: jest.fn() }));
 jest.mock('../../src/models/procurementRequest', () => ({ findAll: jest.fn(), findByPk: jest.fn(), create: jest.fn() }));
@@ -84,9 +83,9 @@ describe('framework errors', () => {
 
   test('malformed JSON returns 400 INVALID_JSON', async () => {
     const res = await buyer
-      .post('/api/v1/send-email')
+      .post('/api/v1/rfps/1/invitations')
       .set('Content-Type', 'application/json')
-      .send('{"rfp_id": 1,');
+      .send('{"vendor_ids": [1],');
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ success: false, code: 'INVALID_JSON' });
   });
@@ -118,8 +117,8 @@ describe('validation on every route that takes input', () => {
     ['put', '/api/v1/rfps/1/criteria', { criteria: [{ key: 'price', weight: 101 }] }, 'criteria.0.weight'],
     ['post', '/api/v1/rfps/1/answers', { answers: [] }, 'answers'],
     ['post', '/api/v1/rfps/1/answers', { answers: [{ id: 'q1', answer: '  ' }] }, 'answers.0.answer'],
-    ['post', '/api/v1/send-email', { vendor_ids: [1] }, 'rfp_id'],
-    ['post', '/api/v1/send-email', { rfp_id: 1, vendor_ids: [-1] }, 'vendor_ids.0'],
+    ['post', '/api/v1/rfps/abc/invitations', { vendor_ids: [1] }, 'id'],
+    ['post', '/api/v1/rfps/1/invitations', { vendor_ids: [-1] }, 'vendor_ids.0'],
     ['get', '/api/v1/get-procurements/abc', undefined, 'procurementRequestId'],
     ['get', '/api/v1/get-procurements/0', undefined, 'procurementRequestId'],
     ['post', '/api/v1/create-vendor', { conversation_id: 'not-a-uuid' }, 'conversation_id'],

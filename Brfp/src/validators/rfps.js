@@ -81,4 +81,23 @@ const answersBody = z.object({
   redraft: z.boolean().default(true),
 });
 
-module.exports = { rfpIdParams, createRfpBody, updateRfpBody, requirementsBody, criteriaBody, answersBody };
+const MAX_VENDORS_PER_SEND = 50;
+
+// Recipients and content are loaded from the database; the client only names the vendors (P0.4).
+const invitationsBody = z.object({
+  vendor_ids: z
+    .array(
+      z
+        .number({ error: 'vendor_ids must be positive integers' })
+        .int('vendor_ids must be positive integers')
+        .positive('vendor_ids must be positive integers'),
+      { error: 'No vendors provided' }
+    )
+    .min(1, 'No vendors provided')
+    .transform((ids) => [...new Set(ids)])
+    .refine((ids) => ids.length <= MAX_VENDORS_PER_SEND, `At most ${MAX_VENDORS_PER_SEND} vendors per request`),
+});
+
+module.exports = {
+  invitationsBody,
+  MAX_VENDORS_PER_SEND, rfpIdParams, createRfpBody, updateRfpBody, requirementsBody, criteriaBody, answersBody };

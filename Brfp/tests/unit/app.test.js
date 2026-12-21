@@ -1,12 +1,10 @@
 // API smoke tests. Only requests that are rejected before any database access are
 // covered here; database round-trips are in tests/integration.
 
-// mailService opens an SMTP connection as soon as it is loaded, so replace it.
 jest.mock('../../src/config/session', () => require('../support/fakeSession'));
 jest.mock('../../src/models/User', () => require('../support/unitUsers').UserModelMock);
 // User is a plain mock here, so the associations between models are skipped.
 jest.mock('../../src/models/index', () => ({}));
-jest.mock('../../src/services/mailService', () => jest.fn());
 
 const request = require('supertest');
 const app = require('../../src/app');
@@ -26,37 +24,35 @@ test('unknown routes return 404', async () => {
   expect(res.status).toBe(404);
 });
 
-describe('POST /api/v1/send-email', () => {
-  test('requires rfp_id', async () => {
-    const res = await buyer.post('/api/v1/send-email').send({ vendor_ids: [1] });
-    expect(res.status).toBe(400);
-    expect(res.body).toMatchObject({ success: false, message: 'rfp_id is required' });
-  });
+describe('POST /api/v1/rfps/:id/invitations', () => {
+  const send = (body) => buyer.post('/api/v1/rfps/1/invitations').send(body);
 
   test('requires at least one vendor id', async () => {
-    const res = await buyer.post('/api/v1/send-email').send({ rfp_id: 1, vendor_ids: [] });
+    const res = await send({ vendor_ids: [] });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ success: false, message: 'No vendors provided' });
   });
 
-  test('no longer accepts vendor objects with email addresses from the client', async () => {
-    const res = await buyer
-      .post('/api/v1/send-email')
-      .send({ rfp_id: 1, vendors: [{ vendor_email: 'anyone@example.com' }] });
+  test('does not accept vendor objects with email addresses from the client', async () => {
+    const res = await send({ vendors: [{ vendor_email: 'anyone@example.com' }] });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ success: false, message: 'No vendors provided' });
   });
 
   test.each([[['1']], [[0]], [[1.5]], [[{ id: 1 }]]])('rejects vendor_ids %j', async (ids) => {
-    const res = await buyer.post('/api/v1/send-email').send({ rfp_id: 1, vendor_ids: ids });
+    const res = await send({ vendor_ids: ids });
     expect(res.status).toBe(400);
     expect(res.body.message).toBe('vendor_ids must be positive integers');
   });
 
   test('rejects more than 50 vendors in one request', async () => {
-    const ids = Array.from({ length: 51 }, (_, i) => i + 1);
-    const res = await buyer.post('/api/v1/send-email').send({ rfp_id: 1, vendor_ids: ids });
+    const res = await send({ vendor_ids: Array.from({ length: 51 }, (_, i) => i + 1) });
     expect(res.status).toBe(400);
+  });
+
+  test('the old /send-email route is gone', async () => {
+    const res = await buyer.post('/api/v1/send-email').send({ rfp_id: 1, vendor_ids: [1] });
+    expect(res.status).toBe(404);
   });
 });
 
