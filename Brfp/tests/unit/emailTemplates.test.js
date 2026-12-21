@@ -27,25 +27,41 @@ describe('formatValue', () => {
 
 describe('buildRfpEmailTemplate', () => {
   const html = buildRfpEmailTemplate('<b>Evil</b> & Co', {
-    '<script>alert(1)</script>': 'ok',
-    delivery_terms: '<img src=x onerror=alert(1)> within "30" days',
-    requirements: { ram: '16 GB', items: ['Laptop', 'Dock'] },
+    reference: 'RFP-2026-0007',
+    title: 'Laptops <script>alert(1)</script>',
+    submission_deadline: '2026-12-31',
+    budget_amount: 4200000,
+    currency: 'INR',
+    sections: [
+      { key: 'scope_of_work', title: 'Scope of work', content: '<img src=x onerror=alert(1)> within "30" days', source: 'ai' },
+      { key: 'overview', title: 'Overview', content: null, source: 'ai' },
+    ],
+    requirements: [
+      { description: 'RAM', comparator: '>=', target_value: 32, unit: 'GB', is_mandatory: true },
+      { description: 'Docking station', comparator: null, target_value: null, unit: null, is_mandatory: false },
+    ],
   });
 
-  test('contains no markup from the vendor name, keys or values', () => {
+  test('contains no markup from the vendor name, title or content', () => {
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<b>Evil</b>');
-  });
-
-  test('shows the escaped text instead', () => {
     expect(html).toContain('Hello <strong>&lt;b&gt;Evil&lt;/b&gt; &amp; Co</strong>');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; within &quot;30&quot; days');
-    expect(html).toContain('delivery terms');
   });
 
-  test('renders nested values as text, not [object Object]', () => {
-    expect(html).toContain('ram: 16 GB; items: Laptop, Dock');
-    expect(html).not.toContain('[object Object]');
+  test('shows the reference, deadline, filled sections and requirements', () => {
+    expect(html).toContain('RFP-2026-0007: Laptops &lt;script&gt;');
+    expect(html).toContain('2026-12-31');
+    expect(html).toContain('Scope of work');
+    expect(html).not.toContain('Overview'); // empty sections are left out
+    expect(html).toContain('at least 32 GB');
+    expect(html).toContain('Mandatory');
+    expect(html).toContain('Optional');
+  });
+
+  test('never sends the internal budget to vendors', () => {
+    expect(html).not.toContain('4200000');
+    expect(html).not.toContain('INR');
   });
 });

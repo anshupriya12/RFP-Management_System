@@ -1,79 +1,10 @@
-const Template = require('../models/templateModal');
 const ProcurementRequest = require('../models/procurementRequest');
-const { createRfp, recordSendResults } = require('../services/rfpService');
+const { recordSendResults } = require('../services/rfpService');
+const { loadRfp } = require('../services/rfpWorkflow');
 const Vendor = require('../models/vendorModel');
 const sendMail = require('../services/mailService');
 const { buildRfpEmailTemplate } = require('../utils/emailTemplates');
-const { generate, linkCalls, AiError } = require('../ai/client');
-const { draftRfp } = require('../ai/prompts');
 const AppError = require('../utils/AppError');
-
-
-const addTemplateItems = async (req, res) => {
-  const { fields } = req.body;
-
-  const template = await Template.create({
-    fields,
-  });
-
-  res.json({
-    success: true,
-    message: 'Template saved',
-    data: template,
-  });
-};
-
-
-const requestForProposal = async (req, res) => {
-  const { request } = req.body;
-
-  const template = await Template.findOne({
-    order: [['createdAt', 'DESC']],
-  });
-
-  const selectedFields = template?.fields || {};
-  const fields = Object.keys(selectedFields).filter((k) => selectedFields[k] === true);
-
-  let draft;
-  try {
-    draft = await generate({ prompt: draftRfp, input: { request, fields } });
-  } catch (err) {
-    if (!(err instanceof AiError)) throw err;
-    const message =
-      err.code === 'invalid_output'
-        ? 'The AI returned an invalid RFP. Please try again.'
-        : 'The AI service could not generate the RFP. Please try again.';
-    throw new AppError(502, 'AI_ERROR', message, { cause: err });
-  }
-  const parsedJSON = draft.data;
-
-  const record = await createRfp({
-    userPrompt: request,
-    templateFields: selectedFields,
-    sections: parsedJSON,
-    createdBy: req.user.id,
-  });
-  // The call ran before the RFP existed: link its ai_calls rows (prompt version, model) now.
-  await linkCalls(draft.callIds, { type: 'procurement_request', id: record.id });
-
-  return res.status(200).json({
-    success: true,
-    message: 'RFP generated',
-    data: { id: record.id, reference: record.reference, rfp: parsedJSON },
-  });
-};
-
-const currentTemplate = async (req, res) => {
-  const template = await Template.findOne({
-    order: [['createdAt', 'DESC']],
-  });
-
-  return res.json({
-    success: true,
-    message: 'Current template',
-    data: template?.fields || {},
-  });
-};
 
 // Recipients and content always come from the database, never from the request body:
 // the client only says which RFP to send to which registered vendors (P0.4). The body is
@@ -87,6 +18,12 @@ const mail = async (req, res) => {
     throw new AppError(404, 'NOT_FOUND', 'RFP not found');
   }
 
+  // Only an RFP a person has reviewed and approved goes to vendors (P1.3).
+  if (!['approved', 'sent'].includes(record.status)) {
+    throw new AppError(409, 'RFP_NOT_APPROVED', 'Approve the RFP before sending it');
+  }
+  const content = await loadRfp(record.id);
+
   const vendors = await Vendor.findAll({ where: { id: vendor_ids } });
   const foundIds = new Set(vendors.map((v) => v.id));
   const unknownIds = vendor_ids.filter((id) => !foundIds.has(id));
@@ -99,7 +36,7 @@ const mail = async (req, res) => {
   // still saved, so those vendors' replies can be matched to this RFP.
   const outcomes = await Promise.allSettled(
     vendors.map(async (vendor) => {
-      const html = buildRfpEmailTemplate(vendor.vendor_name, record.sections);
+      const html = buildRfpEmailTemplate(vendor.vendor_name, content);
 
       const messageId = await sendMail({
         to: vendor.vendor_email,
@@ -154,9 +91,4 @@ const mail = async (req, res) => {
   });
 };
 
-module.exports = {
-  addTemplateItems,
-  requestForProposal,
-  currentTemplate,
-  mail,
-};
+module.exports = { mail };

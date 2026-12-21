@@ -4,6 +4,7 @@ const { sequelize } = require('../config/db');
 const ProcurementRequest = require('../models/procurementRequest');
 const RfpInvitation = require('../models/RfpInvitation');
 const Vendor = require('../models/vendorModel');
+const EvaluationCriterion = require('../models/EvaluationCriterion');
 
 const TITLE_MAX = 200;
 
@@ -24,15 +25,16 @@ function titleFrom(userPrompt, id) {
 
 // Inserts a draft RFP. The id is taken from the sequence first, so the reference can be stored
 // in the same INSERT (it is NOT NULL and UNIQUE).
-async function createRfp({ userPrompt, templateFields, sections, createdBy }) {
+async function createRfp({ userPrompt, templateFields = {}, sections, createdBy, aiDraftStatus = 'ready', criteria = [] }) {
   return sequelize.transaction(async (transaction) => {
     const [{ id }] = await sequelize.query(
       `SELECT nextval(pg_get_serial_sequence('procurement_requests', 'id'))::int AS id`,
       { type: QueryTypes.SELECT, transaction }
     );
-    return ProcurementRequest.create(
+    const rfp = await ProcurementRequest.create(
       {
         id,
+        ai_draft_status: aiDraftStatus,
         reference: formatReference(new Date().getUTCFullYear(), id),
         title: titleFrom(userPrompt, id),
         status: 'draft',
@@ -43,6 +45,10 @@ async function createRfp({ userPrompt, templateFields, sections, createdBy }) {
       },
       { transaction }
     );
+    if (criteria.length) {
+      await EvaluationCriterion.bulkCreate(criteria.map((c) => ({ ...c, rfp_id: id })), { transaction });
+    }
+    return rfp;
   });
 }
 

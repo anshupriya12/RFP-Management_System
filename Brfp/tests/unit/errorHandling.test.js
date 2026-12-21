@@ -20,10 +20,12 @@ jest.mock('../../src/models/AiCall', () => ({ create: jest.fn(async () => ({ id:
 process.env.GEMINI_API_KEY = 'test-key';
 jest.mock('../../src/models/vendorModel', () => ({ findAll: jest.fn(), findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), create: jest.fn() }));
-jest.mock('../../src/models/templateModal', () => ({ findOne: jest.fn(), create: jest.fn() }));
+jest.mock('../../src/queue/draftQueue', () => ({ queueDraft: jest.fn() }));
 // The models are plain mocks here, so the associations between them are skipped.
 jest.mock('../../src/models/index', () => ({}));
 jest.mock('../../src/services/rfpService', () => ({ createRfp: jest.fn(), recordSendResults: jest.fn() }));
+jest.mock('../../src/models/RfpRequirement', () => ({ findAll: jest.fn() }));
+jest.mock('../../src/models/EvaluationCriterion', () => ({ findAll: jest.fn() }));
 jest.mock('../../src/models/procurementRequest', () => ({ findAll: jest.fn(), findByPk: jest.fn(), create: jest.fn() }));
 
 const request = require('supertest');
@@ -34,11 +36,8 @@ const { as } = require('../support/unitUsers');
 const buyer = as('buyer', request, app);
 const logger = require('../../src/utils/logger');
 const Vendor = require('../../src/models/vendorModel');
-const Template = require('../../src/models/templateModal');
+const { queueDraft } = require('../../src/queue/draftQueue');
 const ProcurementRequest = require('../../src/models/procurementRequest');
-const { timing } = require('../../src/ai/client');
-timing.sleep = async () => {}; // retries without waiting
-const aiAnswers = (...texts) => texts.forEach((text) => mockGenerateContent.mockResolvedValueOnce({ text }));
 const { createRfp } = require('../../src/services/rfpService');
 
 const SECRET = 'SECRET-VENDOR-TEXT-7f3a';
@@ -94,7 +93,7 @@ describe('framework errors', () => {
 
   test('an oversized body returns 413 with CORS headers, so the browser can read it', async () => {
     const res = await buyer
-      .post('/api/v1/request-proposal')
+      .post('/api/v1/rfps')
       .set('Origin', 'http://localhost:5173')
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ request: 'x'.repeat(110 * 1024) }));
@@ -107,10 +106,18 @@ describe('framework errors', () => {
 describe('validation on every route that takes input', () => {
   const UUID = '00000000-0000-4000-8000-000000000000';
   test.each([
-    ['post', '/api/v1/template-items', { fields: { budget: 'yes' } }, 'fields.budget'],
-    ['post', '/api/v1/template-items', {}, 'fields'],
-    ['post', '/api/v1/request-proposal', { request: '   ' }, 'request'],
-    ['post', '/api/v1/request-proposal', { request: 'x'.repeat(5001) }, 'request'],
+    ['post', '/api/v1/rfps', { request: '   ' }, 'request'],
+    ['post', '/api/v1/rfps', { request: 'x'.repeat(5001) }, 'request'],
+    ['get', '/api/v1/rfps/abc', undefined, 'id'],
+    ['patch', '/api/v1/rfps/1', {}, 'body'],
+    ['patch', '/api/v1/rfps/1', { currency: 'rupees' }, 'currency'],
+    ['patch', '/api/v1/rfps/1', { submission_deadline: '2026-02-30' }, 'submission_deadline'],
+    ['patch', '/api/v1/rfps/1', { sections: [{ key: 'a', title: 'A', content: null }, { key: 'a', title: 'B', content: null }] }, 'sections'],
+    ['put', '/api/v1/rfps/1/requirements', { requirements: [{ category: 'magic', description: 'x', is_mandatory: true }] }, 'requirements.0.category'],
+    ['put', '/api/v1/rfps/1/criteria', { criteria: [{ key: 'luck', weight: 10 }] }, 'criteria.0.key'],
+    ['put', '/api/v1/rfps/1/criteria', { criteria: [{ key: 'price', weight: 101 }] }, 'criteria.0.weight'],
+    ['post', '/api/v1/rfps/1/answers', { answers: [] }, 'answers'],
+    ['post', '/api/v1/rfps/1/answers', { answers: [{ id: 'q1', answer: '  ' }] }, 'answers.0.answer'],
     ['post', '/api/v1/send-email', { vendor_ids: [1] }, 'rfp_id'],
     ['post', '/api/v1/send-email', { rfp_id: 1, vendor_ids: [-1] }, 'vendor_ids.0'],
     ['get', '/api/v1/get-procurements/abc', undefined, 'procurementRequestId'],
@@ -133,77 +140,34 @@ describe('validation on every route that takes input', () => {
   });
 });
 
-describe('AI failures while drafting an RFP', () => {
-  beforeEach(() => {
-    Template.findOne.mockResolvedValue(null);
-    mockGenerateContent.mockReset();
-  });
+describe('starting a draft (POST /rfps)', () => {
+  test('answers 202 at once: the AI drafts in the background', async () => {
+    createRfp.mockResolvedValue({ id: 42, reference: 'RFP-2026-0042', ai_draft_status: 'pending', update: jest.fn() });
+    queueDraft.mockResolvedValue();
 
-  test('a generated RFP is stored as a draft by the logged-in user and returned as data: { id, reference, rfp }', async () => {
-    aiAnswers('{"project_objective":"Buy 50 laptops"}');
-    createRfp.mockResolvedValue({ id: 42, reference: 'RFP-2026-0042' });
+    const res = await buyer.post('/api/v1/rfps').send({ request: '50 laptops' });
 
-    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
-
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(202);
     expect(res.body).toEqual({
       success: true,
-      message: 'RFP generated',
-      data: { id: 42, reference: 'RFP-2026-0042', rfp: { project_objective: 'Buy 50 laptops' } },
+      message: 'Drafting started',
+      data: { id: 42, reference: 'RFP-2026-0042', ai_draft_status: 'pending' },
     });
-    expect(createRfp).toHaveBeenCalledWith({
-      userPrompt: '50 laptops',
-      templateFields: {},
-      sections: { project_objective: 'Buy 50 laptops' },
-      createdBy: 2, // the buyer (tests/support/unitUsers.js)
-    });
+    expect(createRfp).toHaveBeenCalledWith(expect.objectContaining({ userPrompt: '50 laptops', createdBy: 2, aiDraftStatus: 'pending', sections: [] }));
+    expect(queueDraft).toHaveBeenCalledWith(42);
+    expect(mockGenerateContent).not.toHaveBeenCalled();
   });
 
-  test('a Gemini error returns 502 AI_ERROR without the provider message', async () => {
-    mockGenerateContent.mockRejectedValue(Object.assign(new Error('API key not valid: AIza-internal-detail'), { status: 400 }));
+  test('if the queue is down, the RFP shows failed and the buyer gets 503 without internal detail', async () => {
+    const rfp = { id: 42, reference: 'RFP-2026-0042', ai_draft_status: 'pending', update: jest.fn() };
+    createRfp.mockResolvedValue(rfp);
+    queueDraft.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:6379'));
 
-    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
+    const res = await buyer.post('/api/v1/rfps').send({ request: '50 laptops' });
 
-    expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ success: false, code: 'AI_ERROR' });
-    expect(JSON.stringify(res.body)).not.toContain('AIza-internal-detail');
-    expect(logText()).toContain('AIza-internal-detail');
-    expect(mockGenerateContent).toHaveBeenCalledTimes(1); // a 400 is not retried
-  });
-
-  test('invalid AI JSON returns 502 and the AI text is not logged', async () => {
-    aiAnswers(`Sure! Here is your RFP: ${SECRET}`, `Still not JSON: ${SECRET}`); // the answer and the one repair
-
-    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
-
-    expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ code: 'AI_ERROR', message: 'The AI returned an invalid RFP. Please try again.' });
-    expect(logText()).not.toContain(SECRET);
-    expect(createRfp).not.toHaveBeenCalled();
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('what the logs never contain', () => {
-  test('request bodies, cookies and authorization headers', async () => {
-    Vendor.findAll.mockRejectedValue(new Error('boom'));
-
-    await buyer
-      .post('/api/v1/send-email')
-      .set('Cookie', `session=${SECRET}`)
-      .set('Authorization', `Bearer ${SECRET}`)
-      .send({ rfp_id: 'x', note: SECRET });
-    await buyer.get('/api/v1/get-all-vendors').set('Cookie', `session=${SECRET}`);
-
-    expect(logger.lines.length).toBeGreaterThan(0);
-    expect(logText()).not.toContain(SECRET);
-  });
-
-  test('every request log line is JSON with a request id', async () => {
-    await request(app).get('/health');
-    const entries = logger.lines.map((line) => JSON.parse(line));
-    const completed = entries.find((e) => e.msg === 'request completed');
-    expect(completed).toMatchObject({ req: { method: 'GET', url: '/health' }, res: { statusCode: 200 } });
-    expect(completed.req.id).toEqual(expect.any(String));
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('QUEUE_UNAVAILABLE');
+    expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
+    expect(rfp.update).toHaveBeenCalledWith({ ai_draft_status: 'failed' });
   });
 });

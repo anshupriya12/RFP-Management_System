@@ -2,6 +2,7 @@ const { Worker } = require('bullmq');
 const connection = require('../config/redis');
 const { aiConfig } = require('../ai/config');
 const { processReplyJob, handleFailedJob } = require('./replyAnalysis');
+const { processDraftJob, handleFailedDraftJob } = require('./rfpDrafting');
 const logger = require('../utils/logger').child({ module: 'worker' });
 
 // Creates the BullMQ worker that scores vendor replies. Started by src/worker.js.
@@ -28,4 +29,19 @@ function createWorker({ concurrency = 2 } = {}) {
   return worker;
 }
 
-module.exports = { createWorker };
+// Drafts RFPs (P1.3). A separate queue, so a backlog of replies never delays a buyer's draft.
+// Each job is one AI call (plus a possible repair): the same limiter applies.
+function createDraftWorker({ concurrency = 2 } = {}) {
+  const worker = new Worker('rfp-drafts', processDraftJob, {
+    connection,
+    concurrency,
+    limiter: { max: aiConfig().rateLimitPerMinute, duration: 60_000 },
+  });
+  worker.on('failed', (job, err) => {
+    handleFailedDraftJob(job, err).catch((e) => logger.error({ err: e, jobId: job?.id }, 'Could not record draft failure'));
+  });
+  worker.on('error', (err) => logger.error({ err }, 'Draft worker error'));
+  return worker;
+}
+
+module.exports = { createWorker, createDraftWorker };

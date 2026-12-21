@@ -22,6 +22,7 @@ runProcess({
         close: () => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
       },
       { name: 'session store', close: () => require('./config/session').closeSessionStore() },
+      { name: 'draft queue', close: () => require('./queue/draftQueue').closeDraftQueue() },
     ];
   },
 });

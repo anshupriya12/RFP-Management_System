@@ -88,7 +88,7 @@ beforeAll(async () => {
 
   migratedDb = connect(MIGRATED_DB);
   await createMigrator(migratedDb).up();
-});
+}, 30_000); // rebuilds four databases and runs every migration: can pass 5 s on a busy machine
 
 afterAll(async () => {
   await syncDb.close();
@@ -147,6 +147,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0003-reliable-mail-ingestion.js',
     '0004-users-and-sessions.js',
     '0005-data-model-v2.js',
+    '0006-rfp-drafting.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -190,7 +191,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0005 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0006 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -290,14 +291,14 @@ describe('0005 data model v2', () => {
 
   test('undo is refused while it would lose information, and restores the old columns when it would not', async () => {
     const migrator = createMigrator(db);
-    await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0005: audit_logs has 1 row/);
+    await expect(migrator.down({ to: '0005-data-model-v2.js' })).rejects.toThrow(/Refusing to undo 0005: audit_logs has 1 row/);
 
     await db.query('TRUNCATE audit_logs'); // TRUNCATE is allowed (test resets)
     await db.query(`UPDATE rfp_invitations SET outbound_message_id = '<new@x>' WHERE vendor_id = 2`);
-    await expect(migrator.down()).rejects.toThrow(/invitations_with_send_details has 1 row/);
+    await expect(migrator.down({ to: '0005-data-model-v2.js' })).rejects.toThrow(/invitations_with_send_details has 1 row/);
 
     await db.query(`UPDATE rfp_invitations SET outbound_message_id = NULL`);
-    await migrator.down();
+    await migrator.down({ to: '0005-data-model-v2.js' });
     const [rfp] = await select('SELECT ai_response, sent_vendors FROM procurement_requests WHERE id = 7');
     expect(rfp).toEqual({
       ai_response: { title: 'Laptops' },

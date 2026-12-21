@@ -80,15 +80,15 @@ describe('security middleware', () => {
 
   test('rejects JSON bodies over 100kb', async () => {
     const res = await buyer
-      .post('/api/v1/request-proposal')
+      .post('/api/v1/rfps')
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ request: 'x'.repeat(110 * 1024) }));
     expect(res.status).toBe(413);
   });
 });
 
-test('POST /api/v1/request-proposal requires a request text', async () => {
-  const res = await buyer.post('/api/v1/request-proposal').send({});
+test('POST /api/v1/rfps requires a request text', async () => {
+  const res = await buyer.post('/api/v1/rfps').send({});
   expect(res.status).toBe(400);
   expect(res.body).toMatchObject({ success: false });
 });

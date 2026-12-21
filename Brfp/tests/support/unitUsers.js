@@ -20,7 +20,7 @@ function as(role, request, app) {
     const req = agent[method](url).set('X-Requested-With', 'XMLHttpRequest');
     return role ? req.set('X-Test-User-Id', String(USERS[role].id)) : req;
   };
-  return { get: wrap('get'), post: wrap('post'), patch: wrap('patch') };
+  return { get: wrap('get'), post: wrap('post'), patch: wrap('patch'), put: wrap('put') };
 }
 
 module.exports = { USERS, UserModelMock, as };

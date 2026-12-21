@@ -37,6 +37,7 @@ beforeEach(async () => {
     templateFields: [],
     sections: { title: 'Stored RFP: 50 laptops', quantity: 50 },
   });
+  await rfp.update({ status: 'approved' }); // only approved RFPs are sent (P1.3; tested in rfps.test.js)
   acme = await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
   globex = await Vendor.create({ vendor_name: 'Globex', vendor_email: 'rfp@globex.example', description: 'IT' });
   sendMail.mockImplementation(async ({ to }) => `msg-${to}`);
@@ -137,7 +138,7 @@ test('reports 502 when every send fails, and saves nothing', async () => {
 
 describe('per-vendor invitations (rfp_invitations)', () => {
   test('a send records one invitation per vendor with its Message-ID, and the RFP becomes "sent"', async () => {
-    expect(rfp.status).toBe('draft');
+    expect(rfp.status).toBe('approved');
     await send({ rfp_id: rfp.id, vendor_ids: [acme.id, globex.id] });
 
     expect(await invitations()).toEqual([
@@ -164,7 +165,7 @@ describe('per-vendor invitations (rfp_invitations)', () => {
     sendMail.mockRejectedValueOnce(new Error('SMTP down'));
     await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
     expect((await invitations())[0].status).toBe('failed');
-    expect((await rfp.reload()).status).toBe('draft'); // nothing was sent
+    expect((await rfp.reload()).status).toBe('approved'); // nothing was sent
 
     sendMail.mockImplementation(async () => 'msg-second@buyer.example');
     await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });

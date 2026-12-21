@@ -6,6 +6,7 @@ require('./models/index');
 
 const vendorRoutes = require('./routes/vendorRoutes');
 const procurementRoutes = require('./routes/procurementRoutes');
+const rfpRoutes = require('./routes/rfpRoutes');
 const analysisRoutes = require('./routes/analysisRoutes');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
@@ -54,6 +55,7 @@ app.use('/api/v1', authRoutes);
 app.use('/api/v1', requireAuth);
 app.use('/api/v1', vendorRoutes);
 app.use('/api/v1', procurementRoutes);
+app.use('/api/v1', rfpRoutes);
 app.use('/api/v1', analysisRoutes);
 app.use('/api/v1', userRoutes);
 

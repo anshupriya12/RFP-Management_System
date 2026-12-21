@@ -34,6 +34,12 @@ const ProcurementRequest = sequelize.define(
       allowNull: false,
       defaultValue: 'draft',
     },
+    // The AI draft (P1.3 job): pending → processing → ready | failed.
+    ai_draft_status: {
+      type: DataTypes.ENUM('pending', 'processing', 'ready', 'failed'),
+      allowNull: false,
+      defaultValue: 'ready',
+    },
     user_prompt: {
       type: DataTypes.TEXT,
       allowNull: false,
@@ -42,7 +48,8 @@ const ProcurementRequest = sequelize.define(
       type: DataTypes.JSON,
       allowNull: false,
     },
-    // The RFP's narrative content (was ai_response before P1.1).
+    // The RFP's narrative content (was ai_response before P1.1). Since P1.3 a list of
+    // { key, title, content, source }; older RFPs hold an object (see services/rfpContent.js).
     sections: {
       type: DataTypes.JSONB,
       allowNull: false,
