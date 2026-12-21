@@ -48,7 +48,9 @@ test('sends the stored RFP to registered vendors only, ignoring client-supplied 
   });
 
   expect(res.status).toBe(200);
-  expect(res.body).toMatchObject({ success: true, failed: [] });
+  expect(res.body).toMatchObject({ success: true, message: 'Emails sent successfully', data: { failed: [] } });
+  expect(res.body.data.sent_vendors.sort()).toEqual(['rfp@globex.example', 'sales@acme.example']);
+  expect(res.body.data.message_ids).toHaveLength(2);
 
   const recipients = sendMail.mock.calls.map(([options]) => options.to).sort();
   expect(recipients).toEqual(['rfp@globex.example', 'sales@acme.example']);
@@ -94,8 +96,11 @@ test('when one send fails, the others are still saved so their replies can be ma
   expect(res.body).toMatchObject({
     success: true,
     message: 'Some emails could not be sent',
-    sent_vendors: ['sales@acme.example'],
-    failed: ['rfp@globex.example'],
+    data: {
+      sent_vendors: ['sales@acme.example'],
+      message_ids: ['msg-sales@acme.example'],
+      failed: ['rfp@globex.example'],
+    },
   });
 
   await rfp.reload();
@@ -109,10 +114,12 @@ test('reports 502 when every send fails, and saves nothing', async () => {
   const res = await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
 
   expect(res.status).toBe(502);
-  expect(res.body).toMatchObject({
+  expect(res.body).toEqual({
     success: false,
     code: 'EMAIL_SEND_FAILED',
-    failed: ['sales@acme.example'],
+    message: 'Failed to send emails',
+    requestId: expect.any(String),
+    errors: [{ field: 'vendor_ids', message: 'Could not send to sales@acme.example' }],
   });
   await rfp.reload();
   expect(rfp.email_message_id).toEqual([]);

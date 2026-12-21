@@ -31,9 +31,9 @@ const enterVendor = async (req, res) => {
   });
 
   return res.status(201).json({
-    message: 'Hurrah, you are a part of procurementhero',
+    success: true,
+    message: 'Vendor created',
     data: vendor,
-    step: 0,
   });
 };
 
@@ -49,11 +49,7 @@ const createVendor = async (req, res) => {
   }
 
   if (conversation.expires_at && new Date() > conversation.expires_at) {
-    return res.status(200).json({
-      success: false,
-      message: 'Session expired, start again',
-      step: 0,
-    });
+    throw new AppError(410, 'SESSION_EXPIRED', 'This session has expired. Please start again.');
   }
 
   const updateData = {};
@@ -66,12 +62,9 @@ const createVendor = async (req, res) => {
       where: { vendor_email: email },
     });
 
+    // The conversation stays on the email step, so the next answer is another email.
     if (existingVendor) {
-      return res.status(200).json({
-        success: false,
-        message: 'Vendor already exists, try another email',
-        step: 2,
-      });
+      throw new AppError(409, 'CONFLICT', 'A vendor with this email already exists');
     }
     updateData.vendor_email = email;
     updateData.step = 2;
@@ -82,9 +75,10 @@ const createVendor = async (req, res) => {
 
   await conversation.update(updateData);
 
+  // data.step is the step the conversation is now on.
   return res.status(200).json({
     success: true,
-    step: updateData.step ?? conversation.step,
+    message: 'Answer saved',
     data: conversation,
   });
 };
@@ -98,10 +92,10 @@ const startChat = async (req, res) => {
 
   res.status(200).json({
     success: true,
+    message: 'Chat session started',
     data: {
       conversation_id: conversation.conversation_id,
       step: conversation.step,
-      message: 'Chat session started successfully',
     },
   });
 };

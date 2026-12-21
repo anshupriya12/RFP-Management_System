@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import axiosInstance from '../api/axiosInstance';
+import { errorMessage } from '../api/errorMessage';
 import AiLoader from '../components/ui/Loader';
+import RfpValue from '../components/ui/RfpValue';
 
 const FIELD_OPTIONS = [
   { key: 'audience', label: 'Target Audience' },
@@ -18,133 +20,145 @@ const FIELD_OPTIONS = [
   { key: 'legal_notes', label: 'Legal / Compliance Notes' },
 ];
 
+type Message = { role: 'user' | 'assistant'; text: string; error?: boolean };
+type VendorOption = { id: number; vendor_name: string; vendor_email: string };
+
 function CreateRequest() {
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [aiResult, setAiResult] = useState<any>(null);
-  const [loadingAI, setLoadingAI] = useState<boolean>(false);
+  const [aiResult, setAiResult] = useState<Record<string, unknown> | null>(null);
+  const [rfpId, setRfpId] = useState<number | null>(null);
+
+  // One flag per action, so each button knows whether its own request is running.
+  const [generating, setGenerating] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
-  const [selectedFields, setSelectedFields] = useState<any>({});
+  const [selectedFields, setSelectedFields] = useState<Record<string, boolean>>({});
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateSaving, setTemplateSaving] = useState(false);
+  const [templateError, setTemplateError] = useState('');
 
-  const [vendors, setVendors] = useState<any[]>([]);
-  const [selectedVendors, setSelectedVendors] = useState<any>({});
-  const [currRecordId, setCurrRecordId] = useState<any>();
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
+  const [vendorsError, setVendorsError] = useState('');
+  const [selectedVendors, setSelectedVendors] = useState<Record<number, boolean>>({});
 
-  // Never set: template errors are not surfaced yet (P0.10).
-  const [templateError] = useState('');
+  const addMessage = (message: Message) => setMessages((prev) => [...prev, message]);
 
   const openTemplateModal = async () => {
-    const res = await axiosInstance.get('/api/v1/template-items');
-    setSelectedFields(res.data.data || {});
+    setTemplateError('');
+    setTemplateLoading(true);
     setShowModal(true);
-  };
-
-  const toggleField = (key: string) => {
-    setSelectedFields((prev: any) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
-  };
-
-  const submitTemplate = async () => {
-    await axiosInstance.post('/api/v1/template-items', {
-      fields: selectedFields,
-    });
-    setShowModal(false);
-  };
-
-  const getAllVendors = async () => {
-    const res = await axiosInstance.get('/api/v1/get-all-vendors');
-    setVendors(res.data.data || []);
-  };
-
-  const sendMessage = async () => {
-    if (!input.trim()) return;
-
-    //     const hasSelectedFields = Object.values(selectedFields || {}).some(
-    //   (value) => value === true
-    // );
-
-    // if (!hasSelectedFields) {
-    //   setTemplateError("Please add template fields before generating RFP.");
-    //   return;
-    // }
-
-    // setTemplateError("");
-
-    const userText = input;
-
-    setMessages((prev) => [...prev, { role: 'user', text: userText }]);
-
-    setLoadingAI(true);
-
-    const res = await axiosInstance.post('/api/v1/request-proposal', {
-      request: userText,
-    });
-
-    await getAllVendors();
-
-    setMessages((prev) => [...prev, { role: 'assistant', text: 'RFP generated successfully.' }]);
-
-    setAiResult(res.data.data);
-    setCurrRecordId(res.data.record_id);
-    setLoadingAI(false);
-    setInput('');
-  };
-
-  const toggleVendor = (id: number) => {
-    setSelectedVendors((prev: any) => ({
-      ...prev,
-      [id]: !prev[id],
-    }));
-  };
-
-  const sendEmailToVendors = async () => {
-    setLoadingAI(true);
-    // Only ids are sent: the server builds the email from the stored RFP and vendor records.
-    const vendorIds = vendors.filter((v) => selectedVendors[v.id]).map((v) => v.id);
-
-    let text = 'Emails could not be sent';
     try {
-      const res = await axiosInstance.post('/api/v1/send-email', {
-        rfp_id: currRecordId,
-        vendor_ids: vendorIds,
-      });
-      text = res.data.message;
-      if (res.data.failed?.length) {
-        text += `: ${res.data.failed.join(', ')}`;
-      }
+      const res = await axiosInstance.get('/api/v1/template-items');
+      setSelectedFields(res.data.data || {});
     } catch (err) {
-      console.error(err);
+      setTemplateError(errorMessage(err, 'The template could not be loaded.'));
     } finally {
-      setMessages((prev) => [...prev, { role: 'assistant', text }]);
-      setLoadingAI(false);
+      setTemplateLoading(false);
     }
   };
 
-  // useEffect(()=>{
-  //    const hasSelectedFields = Object.values(selectedFields || {}).some(
-  //   (value) => value === true
-  // );
+  const toggleField = (key: string) => {
+    setSelectedFields((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
-  // if (!hasSelectedFields) {
-  //  openTemplateModal();
-  // }
+  const submitTemplate = async () => {
+    setTemplateError('');
+    setTemplateSaving(true);
+    try {
+      await axiosInstance.post('/api/v1/template-items', { fields: selectedFields });
+      setShowModal(false);
+    } catch (err) {
+      setTemplateError(errorMessage(err, 'The template could not be saved.')); // the modal stays open
+    } finally {
+      setTemplateSaving(false);
+    }
+  };
 
-  // },[])
+  const getAllVendors = async () => {
+    setVendorsError('');
+    try {
+      const res = await axiosInstance.get('/api/v1/get-all-vendors');
+      setVendors(res.data.data || []);
+    } catch (err) {
+      setVendorsError(errorMessage(err, 'The vendor list could not be loaded.'));
+    }
+  };
+
+  const sendMessage = async () => {
+    const userText = input.trim();
+    if (!userText || generating) return;
+
+    addMessage({ role: 'user', text: userText });
+    setGenerating(true);
+    try {
+      const res = await axiosInstance.post('/api/v1/request-proposal', { request: userText });
+      setAiResult(res.data.data.rfp);
+      setRfpId(res.data.data.id);
+      setSelectedVendors({});
+      setInput('');
+      addMessage({ role: 'assistant', text: 'RFP generated successfully.' });
+      await getAllVendors();
+    } catch (err) {
+      // The text stays in the input so the buyer can try again.
+      addMessage({
+        role: 'assistant',
+        text: errorMessage(err, 'The RFP could not be generated.'),
+        error: true,
+      });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const toggleVendor = (id: number) => {
+    setSelectedVendors((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const vendorIds = vendors.filter((v) => selectedVendors[v.id]).map((v) => v.id);
+
+  const sendEmailToVendors = async () => {
+    if (!rfpId || !vendorIds.length || sending) return;
+    setSending(true);
+    try {
+      // Only ids are sent: the server builds the email from the stored RFP and vendor records.
+      const res = await axiosInstance.post('/api/v1/send-email', {
+        rfp_id: rfpId,
+        vendor_ids: vendorIds,
+      });
+      const failed: string[] = res.data.data?.failed ?? [];
+      addMessage({
+        role: 'assistant',
+        text: failed.length ? `${res.data.message}: ${failed.join(', ')}` : res.data.message,
+        error: failed.length > 0,
+      });
+    } catch (err) {
+      addMessage({
+        role: 'assistant',
+        text: errorMessage(err, 'Emails could not be sent'),
+        error: true,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
     <div className="w-full h-screen  flex flex-col">
-      {loadingAI && (
+      {(generating || sending) && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <AiLoader />
+          <AiLoader text={sending ? 'Sending emails...' : undefined} />
         </div>
       )}
 
       <div className="h-14 px-6 flex items-center justify-between border-b border-white/10 text-white sticky top-0 bg-black z-40">
         <h2 className="font-semibold tracking-wide">AI Procurement Studio</h2>
-        <button onClick={openTemplateModal} className="text-sm underline">
+        <button
+          onClick={openTemplateModal}
+          disabled={generating}
+          className="text-sm underline disabled:opacity-50"
+        >
           Select Template
         </button>
       </div>
@@ -152,17 +166,19 @@ function CreateRequest() {
       <div className="flex flex-1 overflow-hidden">
         <div className="w-full md:w-1/3 border border-black flex flex-col bg-[#F4F4F4]">
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {templateError && (
-              <p className="text-red-400 text-sm mb-2 text-center">{templateError}</p>
-            )}
             {messages.map((msg, i) => (
               <div
                 key={i}
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
+                  role={msg.error ? 'alert' : undefined}
                   className={`px-4 py-2 rounded-xl max-w-[80%] text-sm ${
-                    msg.role === 'user' ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-900'
+                    msg.role === 'user'
+                      ? 'bg-green-600 text-white'
+                      : msg.error
+                        ? 'bg-red-100 text-red-800'
+                        : 'bg-gray-200 text-gray-900'
                   }`}
                 >
                   {msg.text}
@@ -170,42 +186,63 @@ function CreateRequest() {
               </div>
             ))}
 
-            {messages.some((m) => m.text === 'RFP generated successfully.') &&
-              vendors.length > 0 && (
-                <div className="bg-white p-4 rounded-xl space-y-3">
-                  <h3 className="font-semibold text-gray-800">Select Vendors</h3>
+            {rfpId && (
+              <div className="bg-white p-4 rounded-xl space-y-3">
+                <h3 className="font-semibold text-gray-800">Select Vendors</h3>
 
-                  {vendors.map((v) => (
-                    <label key={v.id} className="flex items-center gap-2 text-sm text-gray-700">
-                      <input
-                        type="checkbox"
-                        checked={!!selectedVendors[v.id]}
-                        onChange={() => toggleVendor(v.id)}
-                      />
-                      <span>
-                        {v.vendor_name} ({v.vendor_email})
-                      </span>
-                    </label>
-                  ))}
+                {vendorsError && (
+                  <p role="alert" className="text-sm text-red-600">
+                    {vendorsError}{' '}
+                    <button onClick={getAllVendors} className="underline">
+                      Retry
+                    </button>
+                  </p>
+                )}
+                {!vendorsError && vendors.length === 0 && (
+                  <p className="text-sm text-gray-500">
+                    No vendors yet. Add one on the Add Vendor page.
+                  </p>
+                )}
 
-                  <button
-                    onClick={sendEmailToVendors}
-                    className="mt-3 bg-green-600 text-white px-4 py-2 rounded w-full"
-                  >
-                    Send Email
-                  </button>
-                </div>
-              )}
+                {vendors.map((v) => (
+                  <label key={v.id} className="flex items-center gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={!!selectedVendors[v.id]}
+                      onChange={() => toggleVendor(v.id)}
+                    />
+                    <span>
+                      {v.vendor_name} ({v.vendor_email})
+                    </span>
+                  </label>
+                ))}
+
+                <button
+                  onClick={sendEmailToVendors}
+                  disabled={sending || vendorIds.length === 0}
+                  className="mt-3 bg-green-600 text-white px-4 py-2 rounded w-full disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Send Email
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="p-3 border-t border-white/10 flex gap-3 bg-black">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') sendMessage();
+              }}
               placeholder="Describe your procurement requirement..."
               className="flex-1 bg-transparent border border-white/20 rounded-lg px-4 py-2 text-white outline-none"
             />
-            <button onClick={sendMessage} className="bg-green-600 px-5 py-2 rounded-lg text-white">
+            <button
+              onClick={sendMessage}
+              disabled={generating || !input.trim()}
+              className="bg-green-600 px-5 py-2 rounded-lg text-white disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               Generate
             </button>
           </div>
@@ -221,7 +258,7 @@ function CreateRequest() {
               </div>
 
               <div className="space-y-8">
-                {Object.entries(aiResult).map(([key, value]: any, i) => (
+                {Object.entries(aiResult).map(([key, value], i) => (
                   <div key={key} className="relative pl-10">
                     <div className="absolute left-0 top-0 w-7 h-7 bg-green-600 text-white rounded-full flex items-center justify-center text-sm font-semibold">
                       {i + 1}
@@ -229,15 +266,7 @@ function CreateRequest() {
                     <h2 className="text-lg font-semibold text-gray-800 capitalize mb-2">
                       {key.replace(/_/g, ' ')}
                     </h2>
-                    <p
-                      className={`leading-relaxed ${
-                        value === 'Not clarified by requester'
-                          ? 'text-amber-600 italic'
-                          : 'text-gray-700'
-                      }`}
-                    >
-                      {value}
-                    </p>
+                    <RfpValue value={value} />
                   </div>
                 ))}
               </div>
@@ -256,26 +285,39 @@ function CreateRequest() {
           <div className="bg-white rounded-xl p-6 w-[420px] max-h-[80vh] overflow-y-auto">
             <h2 className="text-lg font-semibold mb-4">Select Procurement Template Fields</h2>
 
-            <div className="space-y-2">
-              {FIELD_OPTIONS.map((item) => (
-                <label key={item.key} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={!!selectedFields[item.key]}
-                    onChange={() => toggleField(item.key)}
-                  />
-                  <span>{item.label}</span>
-                </label>
-              ))}
-            </div>
+            {templateError && (
+              <p role="alert" className="text-sm text-red-600 mb-3">
+                {templateError}
+              </p>
+            )}
+
+            {templateLoading ? (
+              <p className="text-sm text-gray-500">Loading template...</p>
+            ) : (
+              <div className="space-y-2">
+                {FIELD_OPTIONS.map((item) => (
+                  <label key={item.key} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={!!selectedFields[item.key]}
+                      onChange={() => toggleField(item.key)}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
 
             <div className="flex justify-end gap-3 mt-6">
-              <button onClick={() => setShowModal(false)}>Cancel</button>
+              <button onClick={() => setShowModal(false)} disabled={templateSaving}>
+                Cancel
+              </button>
               <button
-                className="bg-green-600 text-white px-4 py-2 rounded cursor-pointer"
+                className="bg-green-600 text-white px-4 py-2 rounded cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={submitTemplate}
+                disabled={templateSaving || templateLoading}
               >
-                Save Template
+                {templateSaving ? 'Saving...' : 'Save Template'}
               </button>
             </div>
           </div>

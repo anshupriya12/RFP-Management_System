@@ -2,130 +2,154 @@ import { useEffect, useState } from 'react';
 
 import axiosInstance from '../api/axiosInstance';
 import { isValidEmail } from '../utils/EmailValid';
-import AiLoader from '../components/ui/Loader';
+import { errorMessage } from '../api/errorMessage';
 
 type Vendor = {
   id: number;
-  name?: string;
-  email?: string;
+  vendor_name: string;
+  vendor_email: string;
   description?: string;
 };
 
+// The chat's opening questions. Messages with id 1 are the system's, id 0 the user's.
+const GREETING = [
+  { id: 1, ques: 'Create a vendor by answering the questions below.' },
+  { id: 1, ques: 'Enter the vendor name' },
+];
+
+type ChatMessage = { id: number; ques: string; error?: boolean };
+
 export default function Vendor() {
-  const [cards, setCards] = useState<any[]>([]);
+  const [cards, setCards] = useState<Vendor[]>([]);
+  const [cardsLoading, setCardsLoading] = useState(true);
+  const [cardsError, setCardsError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const [showChat, setShowChat] = useState<boolean>(false);
 
   const [username, setUsername] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [loading, setLoading] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const [sessionId, setSessionId] = useState<any>();
-
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [currStep, setCurrStep] = useState<number>();
 
-  const [chat, setChat] = useState<any[]>([
-    {
-      id: 1,
-      ques: 'This is the second best platform for procurement, first is definitely Aerchain.',
-    },
-    { id: 1, ques: 'Want to create a vendor, follow the steps below' },
-    { id: 1, ques: 'Enter your name' },
-  ]);
+  const [chat, setChat] = useState<ChatMessage[]>(GREETING);
 
-  const addMessage = (id: number, text: string) => {
-    setChat((prev) => [...prev, { id, ques: text }]);
+  const addMessage = (id: number, text: string, error = false) => {
+    setChat((prev) => [...prev, { id, ques: text, error }]);
   };
 
-  const handleClick = async () => {
-    setShowChat(true);
+  const startSession = async () => {
+    setChat(GREETING);
+    setSessionId(null);
+    setCurrStep(undefined);
+    setUsername('');
+    setEmail('');
+    setDescription('');
+    setSubmitting(true);
+    try {
+      const res = await axiosInstance.get('/api/v1/start-chat-session');
+      setSessionId(res.data.data.conversation_id);
+      setCurrStep(res.data.data.step);
+    } catch (err) {
+      addMessage(
+        1,
+        errorMessage(err, 'The chat could not be started. Close it and try again.'),
+        true
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    const res = await axiosInstance.get('/api/v1/start-chat-session');
-    setSessionId(res?.data?.data?.conversation_id);
-    setCurrStep(res?.data?.data?.step);
+  const handleClick = () => {
+    setNotice('');
+    setShowChat(true);
+    startSession();
+  };
+
+  // A failed answer leaves the chat open on the same step, with the server's message.
+  // An expired session (410) starts a new one.
+  const handleError = (err: unknown, fallback: string) => {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 410) {
+      startSession().then(() => addMessage(1, errorMessage(err, fallback), true));
+      return;
+    }
+    addMessage(1, errorMessage(err, fallback), true);
   };
 
   const handleInput = async () => {
-    if (currStep === 0) {
-      const payload = {
-        conversation_id: sessionId,
-        username: username,
-      };
-      try {
-        const res = await axiosInstance.post('/api/v1/create-vendor', payload);
+    if (submitting || !sessionId || currStep === undefined) return;
 
+    if (currStep === 0) {
+      if (!username.trim()) return;
+      setSubmitting(true);
+      try {
+        const res = await axiosInstance.post('/api/v1/create-vendor', {
+          conversation_id: sessionId,
+          username: username.trim(),
+        });
         setCurrStep(res.data.data.step);
         addMessage(0, res.data.data.vendor_name);
-        addMessage(1, 'Enter Email');
+        addMessage(1, 'Enter the vendor email');
         setUsername('');
-      } catch (error) {
-        console.error('the error is', error);
+      } catch (err) {
+        handleError(err, 'The name could not be saved.');
+      } finally {
+        setSubmitting(false);
       }
+      return;
     }
 
     if (currStep === 1) {
       if (!isValidEmail(email)) {
-        addMessage(1, 'Please enter a valid email address');
+        addMessage(1, 'Please enter a valid email address', true);
         return;
       }
-      const payload = {
-        conversation_id: sessionId,
-        email: email,
-      };
+      setSubmitting(true);
       try {
-        const res = await axiosInstance.post('/api/v1/create-vendor', payload);
-
-        if (!res.data.success) {
-          setCurrStep(res.data.step);
-          addMessage(1, res.data.message);
-        } else {
-          setCurrStep(res.data.data.step);
-          addMessage(0, res.data.data.vendor_email);
-          addMessage(1, 'Enter Description');
-          setEmail('');
-        }
-      } catch (error) {
-        console.error('Request failed', error);
+        const res = await axiosInstance.post('/api/v1/create-vendor', {
+          conversation_id: sessionId,
+          email: email.trim(),
+        });
+        setCurrStep(res.data.data.step);
+        addMessage(0, res.data.data.vendor_email);
+        addMessage(1, 'Enter a short description of the vendor');
+        setEmail('');
+      } catch (err) {
+        // e.g. 409: a vendor with this email exists; the next answer is another email.
+        handleError(err, 'The email could not be saved.');
+      } finally {
+        setSubmitting(false);
       }
+      return;
     }
 
     if (currStep === 2) {
-      const payload = {
-        conversation_id: sessionId,
-        description: description,
-      };
+      if (!description.trim()) return;
+      setSubmitting(true);
       try {
-        setLoading(true);
-        const res = await axiosInstance.post('/api/v1/enter-vendor', payload);
-
-        setCurrStep(0);
-        addMessage(0, res.data.data.vendor_email);
-        setDescription('');
-        addMessage(1, res.data.message);
-      } catch (error) {
-        console.error('Request failed', error);
-      }
-
-      setTimeout(() => {
-        setChat([
-          {
-            id: 1,
-            ques: 'This is the second best platform for procurement, first is definitely Aerchain.',
-          },
-          { id: 1, ques: 'Want to create a vendor, follow the steps below' },
-          { id: 1, ques: 'Enter your name' },
-        ]);
-
+        const res = await axiosInstance.post('/api/v1/enter-vendor', {
+          conversation_id: sessionId,
+          description: description.trim(),
+        });
+        // Saved: close the chat and show the new vendor in the list.
         setShowChat(false);
         setSessionId(null);
-        setLoading(false);
-        getVendors();
-      }, 3000);
+        setNotice(`${res.data.data.vendor_name} was added.`);
+        reloadVendors();
+      } catch (err) {
+        handleError(err, 'The vendor could not be saved.');
+      } finally {
+        setSubmitting(false);
+      }
     }
   };
 
-  const handleChange = async (e: any) => {
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (currStep === 0) {
       setUsername(e.target.value);
     }
@@ -137,25 +161,50 @@ export default function Vendor() {
     }
   };
 
-  const getVendors = async () => {
-    try {
-      const res = await axiosInstance.get('/api/v1/get-all-vendors');
-      setCards(res.data.data);
-    } catch (error) {
-      console.error('Request failed', error);
-    }
-  };
+  // reloadVendors increments this, which runs the effect below again.
+  const [vendorsVersion, setVendorsVersion] = useState(0);
 
   useEffect(() => {
+    const getVendors = async () => {
+      try {
+        const res = await axiosInstance.get('/api/v1/get-all-vendors');
+        setCards(res.data.data || []);
+      } catch (err) {
+        setCardsError(errorMessage(err, 'The vendor list could not be loaded.'));
+      } finally {
+        setCardsLoading(false);
+      }
+    };
+
     getVendors();
-  }, []);
+  }, [vendorsVersion]);
+
+  const reloadVendors = () => {
+    setCardsLoading(true);
+    setCardsError('');
+    setVendorsVersion((n) => n + 1);
+  };
+
+  const canSend = !submitting && !!sessionId && currStep !== undefined;
 
   return (
     <div className="relative min-h-screen bg-[#F4F4F4] p-6">
-      {loading && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <AiLoader />
-        </div>
+      {notice && (
+        <p role="status" className="mb-4 rounded-lg bg-green-100 text-green-800 px-4 py-2 text-sm">
+          {notice}
+        </p>
+      )}
+      {cardsLoading && cards.length === 0 && <p className="text-gray-500">Loading vendors...</p>}
+      {cardsError && (
+        <p role="alert" className="mb-4 text-red-600">
+          {cardsError}{' '}
+          <button onClick={reloadVendors} className="underline">
+            Try again
+          </button>
+        </p>
+      )}
+      {!cardsLoading && !cardsError && cards.length === 0 && (
+        <p className="text-gray-500">No vendors yet. Use “+ Create Vendor” to add one.</p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         {cards.map((card) => (
@@ -204,10 +253,13 @@ export default function Vendor() {
                   className={`flex ${item.id === 0 ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
+                    role={item.error ? 'alert' : undefined}
                     className={`max-w-[75%] px-4 py-2 rounded-xl text-sm ${
                       item.id === 0
                         ? '  rounded-tr-none bg-[#205A28] text-white'
-                        : 'bg-gray-200 rounded-tl-none  text-gray-900'
+                        : item.error
+                          ? 'bg-red-100 text-red-800 rounded-tl-none'
+                          : 'bg-gray-200 rounded-tl-none  text-gray-900'
                     }`}
                   >
                     {item.ques}
@@ -228,6 +280,7 @@ export default function Vendor() {
                         : ''
                 }
                 onChange={handleChange}
+                disabled={!canSend}
                 placeholder="Type here..."
                 className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#205A28]"
                 onKeyDown={(e) => {
@@ -237,8 +290,9 @@ export default function Vendor() {
                 }}
               />
               <button
-                className="hover:bg-red-600 bg-red-900 text-white cursor-pointer p-2 rounded-xl"
+                className="hover:bg-red-600 bg-red-900 text-white cursor-pointer p-2 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={handleInput}
+                disabled={!canSend}
               >
                 Send
               </button>

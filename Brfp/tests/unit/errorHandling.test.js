@@ -128,6 +128,20 @@ describe('AI failures while drafting an RFP', () => {
     Template.findOne.mockResolvedValue(null);
   });
 
+  test('a generated RFP is returned as data: { id, rfp }', async () => {
+    generateProcurementJSON.mockResolvedValue('{"project_objective":"Buy 50 laptops"}');
+    ProcurementRequest.create.mockResolvedValue({ id: 42 });
+
+    const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: true,
+      message: 'RFP generated',
+      data: { id: 42, rfp: { project_objective: 'Buy 50 laptops' } },
+    });
+  });
+
   test('a Gemini error returns 502 AI_ERROR without the provider message', async () => {
     generateProcurementJSON.mockRejectedValue(new Error('API key not valid: AIza-internal-detail'));
 

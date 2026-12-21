@@ -12,6 +12,7 @@ const { loginAs } = require('../support/integrationAuth');
 // A logged-in buyer (logs in again after each truncate, which also empties users and sessions).
 let buyer;
 const { sequelize } = require('../../src/config/db');
+const Conversation = require('../../src/models/conversationModel');
 
 // The schema is built by the migrations in tests/support/integrationGlobalSetup.js.
 
@@ -46,8 +47,9 @@ test('a vendor registered through the chat appears in the vendor list', async ()
     description: 'Laptops and monitors',
   });
 
-  expect(responses.map((r) => r.body.step)).toEqual([1, 2, 3]);
+  expect(responses.map((r) => r.body.data.step)).toEqual([1, 2, 3]);
   expect(entered.status).toBe(201);
+  expect(entered.body).toMatchObject({ success: true, message: 'Vendor created', data: { vendor_email: 'sales@acme.example' } });
 
   const list = await buyer.get('/api/v1/get-all-vendors');
   expect(list.status).toBe(200);
@@ -67,9 +69,7 @@ test('create-vendor rejects an unknown conversation', async () => {
   expect(res.status).toBe(404);
 });
 
-// Known bug, removed with the chat in P1.11: a duplicate email answers with step 2
-// ("describe your company") although the email was rejected and must be asked again.
-test.failing('a duplicate email keeps the conversation on the email step', async () => {
+test('a duplicate email answers 409 and keeps the conversation on the email step', async () => {
   await registerVendor({ name: 'Acme', email: 'dup@acme.example', description: 'First' });
 
   const start = await buyer.get('/api/v1/start-chat-session');
@@ -79,8 +79,24 @@ test.failing('a duplicate email keeps the conversation on the email step', async
     .post('/api/v1/create-vendor')
     .send({ conversation_id, email: 'dup@acme.example' });
 
-  expect(res.body.success).toBe(false);
-  expect(res.body.step).toBe(1);
+  expect(res.status).toBe(409);
+  expect(res.body).toMatchObject({ success: false, code: 'CONFLICT', message: 'A vendor with this email already exists' });
+
+  // The next answer is still treated as the email.
+  const retry = await buyer.post('/api/v1/create-vendor').send({ conversation_id, email: 'new@acme.example' });
+  expect(retry.status).toBe(200);
+  expect(retry.body.data).toMatchObject({ step: 2, vendor_email: 'new@acme.example' });
+});
+
+test('an expired chat session answers 410', async () => {
+  const start = await buyer.get('/api/v1/start-chat-session');
+  const conversation_id = start.body.data.conversation_id;
+  await Conversation.update({ expires_at: new Date(Date.now() - 1000) }, { where: { conversation_id } });
+
+  const res = await buyer.post('/api/v1/create-vendor').send({ conversation_id, username: 'Late' });
+
+  expect(res.status).toBe(410);
+  expect(res.body).toMatchObject({ success: false, code: 'SESSION_EXPIRED' });
 });
 
 test('two chats finishing with the same email: the second gets 409, not a 500', async () => {

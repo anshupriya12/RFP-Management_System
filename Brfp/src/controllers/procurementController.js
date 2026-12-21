@@ -17,6 +17,7 @@ const addTemplateItems = async (req, res) => {
 
   res.json({
     success: true,
+    message: 'Template saved',
     data: template,
   });
 };
@@ -92,8 +93,8 @@ Return ONLY valid JSON.
 
   return res.status(200).json({
     success: true,
-    data: parsedJSON,
-    record_id: record.id,
+    message: 'RFP generated',
+    data: { id: record.id, rfp: parsedJSON },
   });
 };
 
@@ -104,6 +105,7 @@ const currentTemplate = async (req, res) => {
 
   return res.json({
     success: true,
+    message: 'Current template',
     data: template?.fields || {},
   });
 };
@@ -171,22 +173,15 @@ const mail = async (req, res) => {
   }
 
   if (!sent.length) {
-    return res.status(502).json({
-      success: false,
-      message: 'Failed to send emails',
-      code: 'EMAIL_SEND_FAILED',
-      requestId: req.id,
-      sent_vendors: [],
-      failed,
+    throw new AppError(502, 'EMAIL_SEND_FAILED', 'Failed to send emails', {
+      errors: failed.map((email) => ({ field: 'vendor_ids', message: `Could not send to ${email}` })),
     });
   }
 
   return res.json({
     success: true,
     message: failed.length ? 'Some emails could not be sent' : 'Emails sent successfully',
-    sent_vendors: sentVendors,
-    message_ids: messageIds,
-    failed,
+    data: { sent_vendors: sentVendors, message_ids: messageIds, failed },
   });
 };
 

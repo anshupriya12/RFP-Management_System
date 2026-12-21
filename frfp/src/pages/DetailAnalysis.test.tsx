@@ -41,3 +41,19 @@ test('only the highest scored reply is marked best', async () => {
   const best = screen.getByText(/Best Vendor/).closest('div');
   expect(best).toHaveTextContent('b@vendor.example');
 });
+
+test('a failed load shows the message instead of an endless loader', async () => {
+  vi.mocked(axiosInstance.get).mockRejectedValueOnce({
+    response: { status: 404, data: { message: 'Not found' } },
+  });
+  render(
+    <MemoryRouter initialEntries={['/analysis/7']}>
+      <Routes>
+        <Route path="/analysis/:id" element={<DetailAnalysis />} />
+      </Routes>
+    </MemoryRouter>
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
+  expect(screen.queryByText('Loading replies...')).not.toBeInTheDocument();
+});
