@@ -1,5 +1,15 @@
+// Associations between models. Foreign keys (with their ON DELETE rules) are declared on the
+// columns themselves, matching the migrations; associations added in P1.1 use
+// `constraints: false` so they only serve queries and never change the schema.
 const ProcurementRequest = require('./procurementRequest');
 const EmailReply = require('./EmailReply');
+const Vendor = require('./vendorModel');
+const User = require('./User');
+const RfpRequirement = require('./RfpRequirement');
+const EvaluationCriterion = require('./EvaluationCriterion');
+const RfpInvitation = require('./RfpInvitation');
+const AiCall = require('./AiCall');
+const AuditLog = require('./AuditLog');
 
 ProcurementRequest.hasMany(EmailReply, {
   foreignKey: 'procurement_request_id',
@@ -11,7 +21,35 @@ EmailReply.belongsTo(ProcurementRequest, {
   as: 'procurementRequest',
 });
 
+const query = { constraints: false };
+
+ProcurementRequest.belongsTo(User, { foreignKey: 'created_by', as: 'creator', ...query });
+ProcurementRequest.belongsTo(User, { foreignKey: 'approved_by', as: 'approver', ...query });
+
+ProcurementRequest.hasMany(RfpRequirement, { foreignKey: 'rfp_id', as: 'requirements', ...query });
+RfpRequirement.belongsTo(ProcurementRequest, { foreignKey: 'rfp_id', as: 'rfp', ...query });
+
+ProcurementRequest.hasMany(EvaluationCriterion, { foreignKey: 'rfp_id', as: 'criteria', ...query });
+EvaluationCriterion.belongsTo(ProcurementRequest, { foreignKey: 'rfp_id', as: 'rfp', ...query });
+
+ProcurementRequest.hasMany(RfpInvitation, { foreignKey: 'rfp_id', as: 'invitations', ...query });
+RfpInvitation.belongsTo(ProcurementRequest, { foreignKey: 'rfp_id', as: 'rfp', ...query });
+RfpInvitation.belongsTo(Vendor, { foreignKey: 'vendor_id', as: 'vendor', ...query });
+Vendor.hasMany(RfpInvitation, { foreignKey: 'vendor_id', as: 'invitations', ...query });
+
+RfpInvitation.hasMany(EmailReply, { foreignKey: 'invitation_id', as: 'replies', ...query });
+EmailReply.belongsTo(RfpInvitation, { foreignKey: 'invitation_id', as: 'invitation', ...query });
+
+AuditLog.belongsTo(User, { foreignKey: 'actor_user_id', as: 'actor', ...query });
+
 module.exports = {
   ProcurementRequest,
   EmailReply,
+  Vendor,
+  User,
+  RfpRequirement,
+  EvaluationCriterion,
+  RfpInvitation,
+  AiCall,
+  AuditLog,
 };

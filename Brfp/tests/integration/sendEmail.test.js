@@ -10,8 +10,18 @@ const { loginAs } = require('../support/integrationAuth');
 let buyer;
 const { sequelize } = require('../../src/config/db');
 const sendMail = require('../../src/services/mailService');
-const ProcurementRequest = require('../../src/models/procurementRequest');
+const { createRfp } = require('../../src/services/rfpService');
 const Vendor = require('../../src/models/vendorModel');
+const RfpInvitation = require('../../src/models/RfpInvitation');
+
+const invitations = async () =>
+  (await RfpInvitation.findAll({ order: [['vendor_id', 'ASC']] })).map((i) => ({
+    vendor_id: i.vendor_id,
+    status: i.status,
+    outbound_message_id: i.outbound_message_id,
+    error_code: i.error_code,
+    sent: i.sent_at !== null,
+  }));
 
 let rfp;
 let acme;
@@ -22,10 +32,10 @@ let globex;
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
   buyer = await loginAs(app, 'buyer');
-  rfp = await ProcurementRequest.create({
-    user_prompt: '50 laptops',
-    template_fields: [],
-    ai_response: { title: 'Stored RFP: 50 laptops', quantity: 50 },
+  rfp = await createRfp({
+    userPrompt: '50 laptops',
+    templateFields: [],
+    sections: { title: 'Stored RFP: 50 laptops', quantity: 50 },
   });
   acme = await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
   globex = await Vendor.create({ vendor_name: 'Globex', vendor_email: 'rfp@globex.example', description: 'IT' });
@@ -123,4 +133,53 @@ test('reports 502 when every send fails, and saves nothing', async () => {
   });
   await rfp.reload();
   expect(rfp.email_message_id).toEqual([]);
+});
+
+describe('per-vendor invitations (rfp_invitations)', () => {
+  test('a send records one invitation per vendor with its Message-ID, and the RFP becomes "sent"', async () => {
+    expect(rfp.status).toBe('draft');
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id, globex.id] });
+
+    expect(await invitations()).toEqual([
+      { vendor_id: acme.id, status: 'sent', outbound_message_id: 'msg-sales@acme.example', error_code: null, sent: true },
+      { vendor_id: globex.id, status: 'sent', outbound_message_id: 'msg-rfp@globex.example', error_code: null, sent: true },
+    ]);
+    expect((await rfp.reload()).status).toBe('sent');
+  });
+
+  test('a failed send is recorded as failed, without the SMTP error text', async () => {
+    sendMail.mockImplementation(async ({ to }) => {
+      if (to === 'rfp@globex.example') throw new Error('SMTP 550 mailbox unavailable');
+      return `msg-${to}`;
+    });
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id, globex.id] });
+
+    expect(await invitations()).toEqual([
+      { vendor_id: acme.id, status: 'sent', outbound_message_id: 'msg-sales@acme.example', error_code: null, sent: true },
+      { vendor_id: globex.id, status: 'failed', outbound_message_id: null, error_code: 'SMTP_ERROR', sent: false },
+    ]);
+  });
+
+  test('a resend updates the same row: failed → sent; a later failure does not undo a send', async () => {
+    sendMail.mockRejectedValueOnce(new Error('SMTP down'));
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
+    expect((await invitations())[0].status).toBe('failed');
+    expect((await rfp.reload()).status).toBe('draft'); // nothing was sent
+
+    sendMail.mockImplementation(async () => 'msg-second@buyer.example');
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
+    sendMail.mockRejectedValueOnce(new Error('SMTP down'));
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
+
+    expect(await invitations()).toEqual([
+      { vendor_id: acme.id, status: 'sent', outbound_message_id: 'msg-second@buyer.example', error_code: null, sent: true },
+    ]);
+  });
+
+  test('a vendor who already replied stays "responded" when the RFP is sent again', async () => {
+    await RfpInvitation.create({ rfp_id: rfp.id, vendor_id: acme.id, status: 'responded' });
+    await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
+
+    expect((await invitations())[0]).toMatchObject({ status: 'responded', outbound_message_id: 'msg-sales@acme.example' });
+  });
 });

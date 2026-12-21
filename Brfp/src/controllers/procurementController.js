@@ -1,5 +1,6 @@
 const Template = require('../models/templateModal');
 const ProcurementRequest = require('../models/procurementRequest');
+const { createRfp, recordSendResults } = require('../services/rfpService');
 const Vendor = require('../models/vendorModel');
 const sendMail = require('../services/mailService');
 const { buildRfpEmailTemplate } = require('../utils/emailTemplates');
@@ -85,16 +86,17 @@ Return ONLY valid JSON.
     throw new AppError(502, 'AI_ERROR', 'The AI returned an invalid RFP. Please try again.', { cause: err });
   }
 
-  const record = await ProcurementRequest.create({
-    user_prompt: request,
-    template_fields: selectedFields,
-    ai_response: parsedJSON,
+  const record = await createRfp({
+    userPrompt: request,
+    templateFields: selectedFields,
+    sections: parsedJSON,
+    createdBy: req.user.id,
   });
 
   return res.status(200).json({
     success: true,
     message: 'RFP generated',
-    data: { id: record.id, rfp: parsedJSON },
+    data: { id: record.id, reference: record.reference, rfp: parsedJSON },
   });
 };
 
@@ -134,7 +136,7 @@ const mail = async (req, res) => {
   // still saved, so those vendors' replies can be matched to this RFP.
   const outcomes = await Promise.allSettled(
     vendors.map(async (vendor) => {
-      const html = buildRfpEmailTemplate(vendor.vendor_name, record.ai_response);
+      const html = buildRfpEmailTemplate(vendor.vendor_name, record.sections);
 
       const messageId = await sendMail({
         to: vendor.vendor_email,
@@ -142,7 +144,7 @@ const mail = async (req, res) => {
         html,
       });
 
-      return { email: vendor.vendor_email, messageId };
+      return { vendorId: vendor.id, email: vendor.vendor_email, messageId };
     })
   );
 
@@ -156,9 +158,13 @@ const mail = async (req, res) => {
         { err: outcome.reason, rfpId: record.id, vendorId: vendors[i].id },
         'Sending RFP email failed'
       );
-      failed.push(vendors[i].vendor_email);
+      failed.push({ vendorId: vendors[i].id, email: vendors[i].vendor_email, errorCode: 'SMTP_ERROR' });
     }
   });
+
+  // Per-vendor record (rfp_invitations). The JSON columns below are still written because
+  // reply matching reads them until P1.5.
+  await recordSendResults(record, { sent, failed });
 
   const sentVendors = sent.map((r) => r.email);
   const messageIds = sent.map((r) => r.messageId);
@@ -174,14 +180,14 @@ const mail = async (req, res) => {
 
   if (!sent.length) {
     throw new AppError(502, 'EMAIL_SEND_FAILED', 'Failed to send emails', {
-      errors: failed.map((email) => ({ field: 'vendor_ids', message: `Could not send to ${email}` })),
+      errors: failed.map(({ email }) => ({ field: 'vendor_ids', message: `Could not send to ${email}` })),
     });
   }
 
   return res.json({
     success: true,
     message: failed.length ? 'Some emails could not be sent' : 'Emails sent successfully',
-    data: { sent_vendors: sentVendors, message_ids: messageIds, failed },
+    data: { sent_vendors: sentVendors, message_ids: messageIds, failed: failed.map((f) => f.email) },
   });
 };
 

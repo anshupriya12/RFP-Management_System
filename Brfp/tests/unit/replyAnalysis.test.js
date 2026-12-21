@@ -19,7 +19,7 @@ function makeReply(fields) {
 const job = (data, extra = {}) => ({ id: `reply-${data.reply_id}`, data, ...extra });
 
 beforeEach(() => {
-  ProcurementRequest.findByPk.mockResolvedValue({ id: 1, ai_response: { title: '50 laptops' } });
+  ProcurementRequest.findByPk.mockResolvedValue({ id: 1, sections: { title: '50 laptops' } });
   analyzeWithAI.mockResolvedValue({ score: 8, reason: 'ok' });
 });
 

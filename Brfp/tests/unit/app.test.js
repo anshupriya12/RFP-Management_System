@@ -4,6 +4,8 @@
 // mailService opens an SMTP connection as soon as it is loaded, so replace it.
 jest.mock('../../src/config/session', () => require('../support/fakeSession'));
 jest.mock('../../src/models/User', () => require('../support/unitUsers').UserModelMock);
+// User is a plain mock here, so the associations between models are skipped.
+jest.mock('../../src/models/index', () => ({}));
 jest.mock('../../src/services/mailService', () => jest.fn());
 
 const request = require('supertest');

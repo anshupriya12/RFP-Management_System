@@ -8,7 +8,7 @@ jest.mock('@google/genai', () => ({
 }));
 
 const { sequelize } = require('../../src/config/db');
-const ProcurementRequest = require('../../src/models/procurementRequest');
+const { createRfp } = require('../../src/services/rfpService');
 const EmailReply = require('../../src/models/EmailReply');
 const { processReplyJob, handleFailedJob } = require('../../src/workers/replyAnalysis');
 
@@ -22,11 +22,7 @@ let rfp;
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
-  rfp = await ProcurementRequest.create({
-    user_prompt: '50 laptops, 16 GB RAM',
-    template_fields: [],
-    ai_response: { title: '50 laptops' },
-  });
+  rfp = await createRfp({ userPrompt: '50 laptops, 16 GB RAM', templateFields: [], sections: { title: '50 laptops' } });
 });
 
 afterAll(async () => {

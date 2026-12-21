@@ -23,8 +23,10 @@ jest.mock('mailparser', () => {
 const { sequelize } = require('../../src/config/db');
 require('../../src/models/index');
 const EmailReply = require('../../src/models/EmailReply');
-const ProcurementRequest = require('../../src/models/procurementRequest');
+const { createRfp } = require('../../src/services/rfpService');
 const MailIngestState = require('../../src/models/MailIngestState');
+const Vendor = require('../../src/models/vendorModel');
+const RfpInvitation = require('../../src/models/RfpInvitation');
 const emailQueue = require('../../src/queue/emailQueue');
 const logger = require('../../src/utils/logger');
 const { ingestEmail, syncMailbox } = require('../../src/services/mailSync');
@@ -84,10 +86,8 @@ let rfp;
 
 beforeEach(async () => {
   await sequelize.query('TRUNCATE email_replies, procurement_requests, mail_ingest_state RESTART IDENTITY CASCADE');
-  rfp = await ProcurementRequest.create({
-    user_prompt: '50 laptops',
-    template_fields: {},
-    ai_response: {},
+  rfp = await createRfp({ userPrompt: '50 laptops', templateFields: {}, sections: {} });
+  await rfp.update({
     sent_vendors: ['sales@acme.example', 'bids@globex.example', 'offers@initech.example', 'vertrieb@mueller.example'],
     email_message_id: ['rfp-1@buyer.example'],
   });
@@ -151,6 +151,23 @@ describe('ingestEmail', () => {
       { reply_id: reply.id, proc_id: rfp.id },
       expect.objectContaining({ jobId: `reply-${reply.id}` })
     );
+  });
+
+  test('a reply is linked to its invitation, which becomes "responded"', async () => {
+    const acme = await Vendor.create({ vendor_name: 'Acme', vendor_email: 'Sales@Acme.example', description: 'IT' });
+    const invitation = await RfpInvitation.create({ rfp_id: rfp.id, vendor_id: acme.id, status: 'sent' });
+
+    expect(await ingestEmail(email())).toBe('stored');
+
+    const [reply] = await replies();
+    expect(reply.invitation_id).toBe(invitation.id);
+    expect((await invitation.reload()).status).toBe('responded');
+  });
+
+  test('an invited address with no vendor record (sent before P1.1) is still stored, without an invitation', async () => {
+    expect(await ingestEmail(email())).toBe('stored');
+    const [reply] = await replies();
+    expect(reply.invitation_id).toBeNull();
   });
 
   test('a reply from someone the RFP was not sent to is stored but not scored', async () => {

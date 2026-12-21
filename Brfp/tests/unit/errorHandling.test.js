@@ -17,6 +17,7 @@ jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), cre
 jest.mock('../../src/models/templateModal', () => ({ findOne: jest.fn(), create: jest.fn() }));
 // The models are plain mocks here, so the associations between them are skipped.
 jest.mock('../../src/models/index', () => ({}));
+jest.mock('../../src/services/rfpService', () => ({ createRfp: jest.fn(), recordSendResults: jest.fn() }));
 jest.mock('../../src/models/procurementRequest', () => ({ findAll: jest.fn(), findByPk: jest.fn(), create: jest.fn() }));
 
 const request = require('supertest');
@@ -30,6 +31,7 @@ const Vendor = require('../../src/models/vendorModel');
 const Template = require('../../src/models/templateModal');
 const ProcurementRequest = require('../../src/models/procurementRequest');
 const { generateProcurementJSON } = require('../../src/services/geminiService');
+const { createRfp } = require('../../src/services/rfpService');
 
 const SECRET = 'SECRET-VENDOR-TEXT-7f3a';
 const logText = () => logger.lines.join('');
@@ -128,9 +130,9 @@ describe('AI failures while drafting an RFP', () => {
     Template.findOne.mockResolvedValue(null);
   });
 
-  test('a generated RFP is returned as data: { id, rfp }', async () => {
+  test('a generated RFP is stored as a draft by the logged-in user and returned as data: { id, reference, rfp }', async () => {
     generateProcurementJSON.mockResolvedValue('{"project_objective":"Buy 50 laptops"}');
-    ProcurementRequest.create.mockResolvedValue({ id: 42 });
+    createRfp.mockResolvedValue({ id: 42, reference: 'RFP-2026-0042' });
 
     const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
 
@@ -138,7 +140,13 @@ describe('AI failures while drafting an RFP', () => {
     expect(res.body).toEqual({
       success: true,
       message: 'RFP generated',
-      data: { id: 42, rfp: { project_objective: 'Buy 50 laptops' } },
+      data: { id: 42, reference: 'RFP-2026-0042', rfp: { project_objective: 'Buy 50 laptops' } },
+    });
+    expect(createRfp).toHaveBeenCalledWith({
+      userPrompt: '50 laptops',
+      templateFields: {},
+      sections: { project_objective: 'Buy 50 laptops' },
+      createdBy: 2, // the buyer (tests/support/unitUsers.js)
     });
   });
 
@@ -161,7 +169,7 @@ describe('AI failures while drafting an RFP', () => {
     expect(res.status).toBe(502);
     expect(res.body).toMatchObject({ code: 'AI_ERROR', message: 'The AI returned an invalid RFP. Please try again.' });
     expect(logText()).not.toContain(SECRET);
-    expect(ProcurementRequest.create).not.toHaveBeenCalled();
+    expect(createRfp).not.toHaveBeenCalled();
   });
 });
 

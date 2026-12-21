@@ -40,6 +40,15 @@ const EmailReply = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
+
+    // The invitation this reply answers (P1.1); null for senders the RFP was not sent to.
+    invitation_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: 'rfp_invitations', key: 'id' },
+      onDelete: 'SET NULL',
+      onUpdate: 'CASCADE',
+    },
     ai_score: {
       // 4,2 so that a score of 10.00 fits (3,2 stops at 9.99).
       type: DataTypes.DECIMAL(4, 2),
@@ -69,7 +78,10 @@ const EmailReply = sequelize.define(
     tableName: 'email_replies',
     timestamps: true,
     // Created by migrations/0002; declared here so the models match the migrated schema.
-    indexes: [{ name: 'email_replies_procurement_request_id', fields: ['procurement_request_id'] }],
+    indexes: [
+      { name: 'email_replies_procurement_request_id', fields: ['procurement_request_id'] },
+      { name: 'email_replies_invitation_id', fields: ['invitation_id'] },
+    ],
   }
 );
 

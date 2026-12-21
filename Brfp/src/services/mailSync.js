@@ -12,6 +12,7 @@ const EmailReply = require('../models/EmailReply');
 const ProcurementRequest = require('../models/procurementRequest');
 const MailIngestState = require('../models/MailIngestState');
 const { queueReplyAnalysis } = require('../queue/replyJobs');
+const { findInvitation } = require('./rfpService');
 const {
   normalizeMessageIds,
   extractReplyOnly,
@@ -57,9 +58,12 @@ async function ingestEmail(raw) {
   }
 
   const invited = isInvitedSender(from, request.sent_vendors);
+  // The per-vendor invitation (P1.1); null for senders who are not registered vendors.
+  const invitation = invited ? await findInvitation(request.id, from) : null;
   let reply;
   try {
     reply = await EmailReply.create({
+      invitation_id: invitation?.id ?? null,
       message_id: messageId,
       vendor_email: from,
       subject: parsed.subject || '',
@@ -78,8 +82,10 @@ async function ingestEmail(raw) {
     return 'sender_mismatch';
   }
 
+  if (invitation && invitation.status !== 'responded') await invitation.update({ status: 'responded' });
+
   await queueReplyAnalysis(reply);
-  logger.info({ rfpId: request.id, replyId: reply.id }, 'Vendor reply saved');
+  logger.info({ rfpId: request.id, replyId: reply.id, invitationId: invitation?.id }, 'Vendor reply saved');
   return 'stored';
 }
 

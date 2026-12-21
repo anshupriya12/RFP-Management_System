@@ -36,7 +36,7 @@ async function processReplyJob(job) {
 
   await reply.update({ ai_status: 'processing' });
 
-  return analyzeWithAI(reply.body, procurementRequest.ai_response, reply.id);
+  return analyzeWithAI(reply.body, procurementRequest.sections, reply.id);
 }
 
 // BullMQ emits `failed` after every failed attempt. Only the last one marks the reply

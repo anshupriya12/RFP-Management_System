@@ -7,6 +7,7 @@
 const SYNC_DB = 'rfp_mig_sync_test';
 const MIGRATED_DB = 'rfp_mig_up_test';
 const PARTIAL_DB = 'rfp_mig_partial_test';
+const BACKFILL_DB = 'rfp_mig_backfill_test';
 
 // The app's models connect to DB_NAME when first loaded: point them at the sync() database.
 process.env.DB_NAME = SYNC_DB;
@@ -37,6 +38,10 @@ async function recreateDatabases(names) {
   }
 }
 
+// Schema objects a Sequelize model cannot express, so only the migrations create them.
+// They are compared separately (see "objects only migrations can create").
+const MIGRATION_ONLY_CONSTRAINTS = ['evaluation_criteria_weight_range'];
+
 // Everything that defines the schema, in a stable order (SequelizeMeta is bookkeeping).
 async function schemaOf(db) {
   const select = (sql) => db.query(sql, { type: Sequelize.QueryTypes.SELECT });
@@ -51,6 +56,7 @@ async function schemaOf(db) {
       SELECT conrelid::regclass::text AS table_name, conname, pg_get_constraintdef(oid) AS definition
       FROM pg_constraint
       WHERE connamespace = 'public'::regnamespace AND conrelid::regclass::text <> '"SequelizeMeta"'
+        AND conname NOT IN (${MIGRATION_ONLY_CONSTRAINTS.map((c) => `'${c}'`).join(', ')})
       ORDER BY 1, 2`),
     indexes: await select(`
       SELECT tablename, indexname, indexdef
@@ -70,10 +76,11 @@ let migratedDb;
 let Vendor;
 
 beforeAll(async () => {
-  await recreateDatabases([SYNC_DB, MIGRATED_DB, PARTIAL_DB]);
+  await recreateDatabases([SYNC_DB, MIGRATED_DB, PARTIAL_DB, BACKFILL_DB]);
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
-  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal', 'index'].forEach((m) =>
+  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -95,6 +102,15 @@ test('the migrations build exactly the schema the models describe', async () => 
   expect(fromMigrations.columns.length).toBeGreaterThan(30);
   expect(fromMigrations.indexes.map((i) => i.indexname)).toContain('email_replies_procurement_request_id');
   expect(fromMigrations).toEqual(fromModels);
+});
+
+test('objects only migrations can create: the weight range check and the audit-log trigger', async () => {
+  const select = (sql) => migratedDb.query(sql, { type: Sequelize.QueryTypes.SELECT });
+
+  expect(await select(`SELECT conname FROM pg_constraint WHERE conname = 'evaluation_criteria_weight_range'`)).toHaveLength(1);
+  expect(
+    await select(`SELECT tgname FROM pg_trigger WHERE tgrelid = 'audit_logs'::regclass AND NOT tgisinternal`)
+  ).toEqual([{ tgname: 'audit_logs_append_only' }]);
 });
 
 test('up → down → up on an empty database ends with the same schema', async () => {
@@ -130,6 +146,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0002-index-email-replies-procurement-request-id.js',
     '0003-reliable-mail-ingestion.js',
     '0004-users-and-sessions.js',
+    '0005-data-model-v2.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -159,10 +176,12 @@ test('undoing 0004 is refused while user accounts exist', async () => {
     `INSERT INTO users (email, name, role, password_hash, "createdAt", "updatedAt") VALUES ('a@x.example', 'A', 'admin', 'x', now(), now())`
   );
 
-  await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0004: users has 1 row/);
+  // 0005 is undone first (its tables are empty), then 0004 refuses.
+  await expect(migrator.down({ to: '0004-users-and-sessions.js' })).rejects.toThrow(/Refusing to undo 0004: users has 1 row/);
   expect((await migrator.executed()).map((m) => m.name)).toContain('0004-users-and-sessions.js');
 
   await syncDb.query('DELETE FROM users');
+  await migrator.up();
 });
 
 test('undoing the baseline is refused while tables hold data', async () => {
@@ -171,7 +190,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0004, 0003 and 0002 were undone before the baseline refused; up() puts them back.
+  // 0005 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -187,4 +206,105 @@ test('a database with only some of the tables is not touched', async () => {
   } finally {
     await partial.close();
   }
+});
+
+describe('0005 data model v2', () => {
+  let db;
+  const select = (sql) => db.query(sql, { type: Sequelize.QueryTypes.SELECT });
+
+  // A database as it was before P1.1, with data written the old way.
+  beforeAll(async () => {
+    db = connect(BACKFILL_DB);
+    await createMigrator(db).up({ to: '0004-users-and-sessions.js' });
+    await db.query(`
+      INSERT INTO vendors (id, vendor_name, vendor_email, description, "createdAt", "updatedAt") VALUES
+        (1, 'Acme', 'sales@acme.example', 'IT', now(), now()),
+        (2, 'Globex', 'RFP@Globex.example', 'IT', now(), now());
+      INSERT INTO procurement_requests (id, user_prompt, template_fields, ai_response, sent_vendors, email_message_id, "createdAt", "updatedAt") VALUES
+        (7, E'  50 laptops, 16 GB RAM\nDelivery in 30 days', '{}', '{"title":"Laptops"}',
+         '["sales@acme.example", "rfp@globex.example", "gone@nowhere.example"]', '["<m1@x>", "<m2@x>"]',
+         '2026-03-04', '2026-03-05'),
+        (12345, '', '{}', '{}', '[]', '[]', '2025-12-31', '2025-12-31'),
+        (9, 'Chairs', '{}', '{}', NULL, NULL, '2026-01-01', '2026-01-01');
+      INSERT INTO email_replies (message_id, vendor_email, subject, body, procurement_request_id, ai_status, received_at, "createdAt", "updatedAt") VALUES
+        ('r1@acme', 'sales@acme.example', 'Re: RFP', 'Offer', 7, 'completed', now(), now(), now()),
+        ('r2@stranger', 'x@stranger.example', 'Re: RFP', 'Hi', 7, 'sender_mismatch', now(), now(), now());`);
+    await createMigrator(db).up();
+  });
+
+  afterAll(() => db.close());
+
+  test('existing RFPs get a reference, a title and a status; their data is kept', async () => {
+    const rows = await select(
+      `SELECT id, reference, title, status, sections, sent_vendors, email_message_id FROM procurement_requests ORDER BY id`
+    );
+    expect(rows).toEqual([
+      {
+        id: 7,
+        reference: 'RFP-2026-0007',
+        title: '50 laptops, 16 GB RAM',
+        status: 'sent',
+        sections: { title: 'Laptops' }, // was ai_response, now jsonb
+        sent_vendors: ['sales@acme.example', 'rfp@globex.example', 'gone@nowhere.example'],
+        email_message_id: ['<m1@x>', '<m2@x>'],
+      },
+      { id: 9, reference: 'RFP-2026-0009', title: 'Chairs', status: 'draft', sections: {}, sent_vendors: null, email_message_id: null },
+      // Long ids are not cut to four digits; an empty prompt still gets a title.
+      { id: 12345, reference: 'RFP-2025-12345', title: 'RFP 12345', status: 'draft', sections: {}, sent_vendors: [], email_message_id: [] },
+    ]);
+  });
+
+  test('one invitation per registered vendor, matched case-insensitively; replies are linked', async () => {
+    const invitations = await select(
+      `SELECT rfp_id, vendor_id, status, outbound_message_id FROM rfp_invitations ORDER BY vendor_id`
+    );
+    expect(invitations).toEqual([
+      { rfp_id: 7, vendor_id: 1, status: 'responded', outbound_message_id: null },
+      { rfp_id: 7, vendor_id: 2, status: 'sent', outbound_message_id: null },
+    ]);
+
+    const replies = await select(
+      `SELECT r.message_id, i.vendor_id FROM email_replies r LEFT JOIN rfp_invitations i ON i.id = r.invitation_id ORDER BY r.message_id`
+    );
+    expect(replies).toEqual([
+      { message_id: 'r1@acme', vendor_id: 1 },
+      { message_id: 'r2@stranger', vendor_id: null }, // not invited: no invitation
+    ]);
+  });
+
+  test('audit_logs rows cannot be changed or deleted', async () => {
+    await db.query(
+      `INSERT INTO audit_logs (action, entity_type, entity_id, "createdAt") VALUES ('rfp.approve', 'procurement_request', 7, now())`
+    );
+
+    await expect(db.query(`UPDATE audit_logs SET reason = 'edited'`)).rejects.toThrow(/append-only: UPDATE is not allowed/);
+    await expect(db.query(`DELETE FROM audit_logs`)).rejects.toThrow(/append-only: DELETE is not allowed/);
+    expect(await select('SELECT action, reason FROM audit_logs')).toEqual([{ action: 'rfp.approve', reason: null }]);
+  });
+
+  test('a weight outside 0–100 is rejected by the database', async () => {
+    await expect(
+      db.query(`INSERT INTO evaluation_criteria (rfp_id, key, weight, method, "createdAt", "updatedAt") VALUES (7, 'price', 120, 'lowest', now(), now())`)
+    ).rejects.toThrow(/evaluation_criteria_weight_range/);
+  });
+
+  test('undo is refused while it would lose information, and restores the old columns when it would not', async () => {
+    const migrator = createMigrator(db);
+    await expect(migrator.down()).rejects.toThrow(/Refusing to undo 0005: audit_logs has 1 row/);
+
+    await db.query('TRUNCATE audit_logs'); // TRUNCATE is allowed (test resets)
+    await db.query(`UPDATE rfp_invitations SET outbound_message_id = '<new@x>' WHERE vendor_id = 2`);
+    await expect(migrator.down()).rejects.toThrow(/invitations_with_send_details has 1 row/);
+
+    await db.query(`UPDATE rfp_invitations SET outbound_message_id = NULL`);
+    await migrator.down();
+    const [rfp] = await select('SELECT ai_response, sent_vendors FROM procurement_requests WHERE id = 7');
+    expect(rfp).toEqual({
+      ai_response: { title: 'Laptops' },
+      sent_vendors: ['sales@acme.example', 'rfp@globex.example', 'gone@nowhere.example'],
+    });
+
+    await migrator.up(); // and the backfill gives the same result again
+    expect(await select('SELECT count(*)::int AS n FROM rfp_invitations')).toEqual([{ n: 2 }]);
+  });
 });
