@@ -21,8 +21,8 @@ jobs:
         working-directory: Brfp
 
     services:
-      # Same image as docker-compose.yml. Only PostgreSQL is needed: the API
-      # module tree used by the integration tests does not load Redis.
+      # Same images as docker-compose.yml. Redis is used by the process and
+      # worker-shutdown tests (database 15).
       postgres:
         image: pgvector/pgvector:pg16
         env:
@@ -33,6 +33,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U rfp -d rfp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -58,6 +67,19 @@ jobs:
           TEST_DB_PORT: 5432
           TEST_DB_USER: rfp
           TEST_DB_PASSWORD: rfp_ci_password
+          TEST_REDIS_URL: redis://localhost:6379/15
+
+  docker:
+    name: Backend Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t rfp-backend Brfp
+      - name: Image runs as non-root and contains no .env or tests
+        run: |
+          test "$(docker run --rm rfp-backend id -un)" = node
+          docker run --rm rfp-backend sh -c 'test ! -e /app/.env && test ! -e /app/tests'
 
   frontend:
     name: Frontend (lint, types, Vitest, build)

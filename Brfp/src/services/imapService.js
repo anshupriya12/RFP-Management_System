@@ -16,9 +16,17 @@ const SERVICE_START_TIME = new Date();
 
 let imap;
 let reconnectAttempts = 0;
+let reconnectTimer = null;
+let stopped = false;
+const inFlight = new Set(); // emails being parsed and saved right now
 const MAX_DELAY = 60 * 1000;
 
 function startImapListener() {
+  stopped = false;
+  connect();
+}
+
+function connect() {
   imap = new Imap(imapConfig());
 
   imap.once('ready', onReady);
@@ -50,13 +58,35 @@ function onReady() {
 }
 
 function reconnect() {
+  if (stopped) return;
   try {
     imap.removeAllListeners();
     imap.end();
   } catch {}
   reconnectAttempts++;
   const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), MAX_DELAY);
-  setTimeout(() => startImapListener(), delay);
+  reconnectTimer = setTimeout(connect, delay);
+}
+
+// Stops listening: no reconnects, the connection is closed, and emails already being saved
+// are finished first, so shutdown never leaves a half-processed reply.
+async function stopImapListener() {
+  stopped = true;
+  clearTimeout(reconnectTimer);
+
+  const connection = imap;
+  if (connection) {
+    connection.removeAllListeners();
+    connection.on('error', () => {}); // errors while closing are expected and harmless
+    if (connection.state !== 'disconnected') {
+      await new Promise((resolve) => {
+        connection.once('close', resolve);
+        connection.end();
+      });
+    }
+  }
+
+  await Promise.allSettled([...inFlight]);
 }
 
 function checkNewMail() {
@@ -77,13 +107,17 @@ function handleMessage(msg) {
       raw += chunk.toString('utf8');
     });
   });
-  msg.once('end', async () => {
-    try {
-      const parsed = await simpleParser(raw);
-      await processEmail(parsed);
-    } catch (e) {
-      logger.error({ err: e }, 'Mail parse failed');
-    }
+  msg.once('end', () => {
+    const work = (async () => {
+      try {
+        const parsed = await simpleParser(raw);
+        await processEmail(parsed);
+      } catch (e) {
+        logger.error({ err: e }, 'Mail parse failed');
+      }
+    })();
+    inFlight.add(work);
+    work.finally(() => inFlight.delete(work));
   });
 }
 
@@ -153,4 +187,4 @@ async function processEmail(parsed) {
   }
 }
 
-module.exports = { startImapListener, processEmail };
+module.exports = { startImapListener, stopImapListener, processEmail };

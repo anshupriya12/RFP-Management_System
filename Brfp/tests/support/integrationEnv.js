@@ -8,3 +8,6 @@ process.env.DB_HOST = cfg.host;
 process.env.DB_PORT = String(cfg.port);
 process.env.DB_USER = cfg.user;
 process.env.DB_PASSWORD = cfg.password;
+
+// Redis database 15, not 0: tests that run a worker must never take jobs from the dev queue.
+process.env.REDIS_URL = process.env.TEST_REDIS_URL || 'redis://127.0.0.1:6379/15';

@@ -5,9 +5,10 @@
 #   docker compose down       stop them (data is kept in named volumes)
 #   docker compose down -v    stop them AND delete all local data
 #
-# The Node processes (API, worker, mail ingestion) still run on the host with
-# `npm run dev`. They reach these services through the ports published on
-# 127.0.0.1, so Brfp/.env uses DB_HOST=localhost.
+# By default only PostgreSQL and Redis run here, and the Node processes (API,
+# worker, mail ingestion) run on the host with npm. They reach these services
+# through the ports published on 127.0.0.1, so Brfp/.env uses DB_HOST=localhost.
+# The backend can also run here: see the `app` profile below.
 
 name: rfp
 
@@ -50,16 +51,99 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Application services: added in roadmap task P0.7, after the backend is
-  # split into three entry points and reads REDIS_URL from the environment.
-  # Planned shape (one image, three commands, so the code is built once):
+  # ---------------------------------------------------------------------------
+  # Backend processes (optional). Not started by a plain `docker compose up -d`:
   #
-  #   api:          command: node src/api.js         ports: 3000
-  #   worker:       command: node src/worker.js      scalable (replicas > 1 is safe)
-  #   mail-ingest:  command: node src/mailIngest.js  exactly ONE replica (one IMAP listener)
+  #   docker compose --profile app up -d --build   build and start everything
+  #   docker compose --profile app logs -f api     follow one service's logs
+  #   docker compose --profile app down            stop everything (data kept)
   #
-  # Each will use `depends_on: { postgres: { condition: service_healthy }, ... }`
-  # and reach the services by name (DB_HOST=postgres, REDIS_URL=redis://redis:6379).
+  # One image (Brfp/Dockerfile), four commands. Settings come from Brfp/.env;
+  # the database and Redis addresses below override it, because inside Docker
+  # the services are reached by name, not localhost.
+  # Don't also run the same processes on the host with npm at the same time.
+  # ---------------------------------------------------------------------------
+
+  # Applies pending migrations once, then exits. The others start after it succeeds.
+  migrate:
+    profiles: [app]
+    build: ./Brfp
+    image: rfp-backend
+    command: ["node", "scripts/migrate.js", "up"]
+    env_file:
+      - path: ./Brfp/.env
+        required: false
+    environment: &backend-env
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-rfp}
+      DB_USER: ${DB_USER:-rfp}
+      DB_PASSWORD: ${DB_PASSWORD:-rfp_dev_password}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # HTTP API for the frontend. Several replicas would be safe.
+  api:
+    profiles: [app]
+    image: rfp-backend
+    command: ["node", "src/api.js"]
+    init: true
+    env_file:
+      - path: ./Brfp/.env
+        required: false
+    environment:
+      <<: *backend-env
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Scores vendor replies from the queue. Several replicas would be safe.
+  worker:
+    profiles: [app]
+    image: rfp-backend
+    command: ["node", "src/worker.js"]
+    init: true
+    env_file:
+      - path: ./Brfp/.env
+        required: false
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Watches the mailbox. Exactly ONE replica: two would read the same emails.
+  mail-ingest:
+    profiles: [app]
+    image: rfp-backend
+    command: ["node", "src/mailIngest.js"]
+    init: true
+    deploy:
+      replicas: 1
+    env_file:
+      - path: ./Brfp/.env
+        required: false
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres-data:
