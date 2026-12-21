@@ -63,6 +63,8 @@ The AI only drafts. Approval is a person's decision, checked by code (`services/
 
 The model reports what the vendor wrote. Whether that meets a requirement, and every score, is P1.9's deterministic code.
 
+**Scoring is not AI (P1.9).** The evaluation engine (`src/evaluation/`, `docs/EVALUATION.md`) uses only reviewed values and fixed formulas; no prompt is involved, so a vendor's text cannot change a score by what it says to the model.
+
 **Then a person reviews (P1.8).** Code's status is never the last word: a buyer or evaluator confirms or corrects each value (`human_verified` / `human_edited`), and the AI's original is kept next to the correction. Corrections are a measure of extraction quality: `SELECT field_key, count(*) FROM extracted_fields WHERE verification = 'human_edited' GROUP BY field_key`.
 
 ## Failures in the reply worker

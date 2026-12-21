@@ -4,6 +4,14 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.9 — Deterministic evaluation engine
+- **Pure engine** (`src/evaluation/`): requirements compared by code (numbers with unit conversion, text, yes/no); a mandatory requirement not met or not stated disqualifies; 0–100 scores for technical compliance, price (including tax, never across currencies), delivery, warranty and payment terms; weighted total, rank, and a recommendation marked close under 2 points or on a tie. Every score carries its calculation and flags. The roadmap's worked example (93.8 / disqualified / 92.5) is a test.
+- **Only reviewed proposals are scored**; the others are listed as not evaluated, with the reason.
+- **Stored with a snapshot** (migration `0012`: `evaluations`, `evaluation_results`, `evaluation_scores`): weights, requirements, values used. Earlier runs are kept and unchanged; the latest says when it is out of date. Each run is audited.
+- **API:** `GET` / `POST /rfps/:id/evaluations` (buyers, evaluators).
+- **Evaluation page** (`/rfps/:id/evaluation`, "Evaluate proposals" in the RFP editor): recommendation, comparison table with explanations, disqualified and not-evaluated proposals with reasons, requirement results, earlier runs.
+- The Analysis page (the old AI 1–10 reply scores) is unchanged.
+
 ### P1.8 — Human review of extracted values
 - **Review page** (`/proposals/:id/review`, linked from the proposals panel as "Review values"): every value grouped as commercial terms, line items and requirements, with its status, the vendor's words and "Open page", which shows the stored page text with the quote highlighted. A filter shows only the values that need checking.
 - **Confirm or correct** (`PATCH /extracted-fields/:id`, buyers and evaluators): `human_verified` or `human_edited`, with an optional note. Corrections are checked against each field's type (`services/extraction/reviewRules.js`). The AI's value is kept (migration `0011`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`). A corrected currency becomes the unit of the money values.

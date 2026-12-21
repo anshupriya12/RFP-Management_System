@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0011)
+## Tables (after migration 0012)
 
 ```mermaid
 erDiagram
@@ -22,6 +22,10 @@ erDiagram
     PROPOSAL_EXTRACTIONS ||--o{ EXTRACTED_FIELDS : finds
     DOCUMENTS ||--o{ EXTRACTED_FIELDS : "evidence in"
     RFP_REQUIREMENTS ||--o{ EXTRACTED_FIELDS : "vendor value for"
+    PROCUREMENT_REQUESTS ||--o{ EVALUATIONS : "evaluated in runs"
+    EVALUATIONS ||--o{ EVALUATION_RESULTS : "one per proposal"
+    PROPOSALS ||--o{ EVALUATION_RESULTS : "scored in"
+    EVALUATION_RESULTS ||--o{ EVALUATION_SCORES : "one per criterion"
     USERS ||--o{ AUDIT_LOGS : performs
 ```
 
@@ -37,6 +41,9 @@ erDiagram
 | `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
 | `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
 | `documents` | The parts of a received email: its body and each attachment | See below. |
+| `evaluations` | One run of the evaluation engine for an RFP (P1.9) | See below. |
+| `evaluation_results` | One proposal in one evaluation: ranked, disqualified or excluded | See below. |
+| `evaluation_scores` | One criterion's score for one proposal in one evaluation | See below. |
 | `proposal_extractions` | One extraction run of a proposal (P1.7) | See below. |
 | `extracted_fields` | The values a run found, each with its evidence and verification status | See below. |
 | `document_pages` | The text read from a document, one row per page, section or block of rows (P1.6) | See below. |
@@ -100,6 +107,11 @@ erDiagram
 - Review (P1.8, `services/extraction/review.js`): after a person's change, `value` / `unit` / `verification` are the reviewed result (what evaluation reads) and `ai_value` / `ai_unit` / `ai_verification` keep what the AI and code produced (null until the first human change, never overwritten by a later one). `reviewed_by_user_id` (users, SET NULL), `reviewed_at`, `review_note` (≤ 500). Each change is also in `audit_logs` (`extracted_field.confirm` / `.edit`, with before and after). A new run copies a review onto a field only when the AI's value and quote are identical (`extraction.reviews_carried_over`, actor null).
 - `proposal_id` is repeated for queries by proposal; deleted with the run or the proposal.
 
+### `evaluations`, `evaluation_results`, `evaluation_scores` (P1.9, details in `docs/EVALUATION.md`)
+- `evaluations`: `rfp_id` (CASCADE), `engine_version`, `config` (jsonb snapshot: criteria with weights and params, requirements, what the formulas compared against, the recommendation), `inputs_hash` (sha256 of everything used: differs from today's → `stale`), `recommended_proposal_id` (SET NULL), `created_by` (SET NULL). Runs are kept; the latest is current.
+- `evaluation_results`: `evaluation_id` (CASCADE), `proposal_id` (CASCADE), unique together; `status` `ranked | disqualified | excluded`, `rank`, `total` (decimal 6,2), `reasons` (jsonb: text, and for requirements the quote, locator and field id), `requirements` (jsonb: the result per RFP requirement), `inputs` (jsonb: the values used, with extracted field ids).
+- `evaluation_scores`: `result_id` (CASCADE), `criterion_key` (unique per result), `weight`, `score`, `weighted` (decimals), `explanation`, `flags` (jsonb).
+
 ## Migrations
 | File | What it does |
 |---|---|
@@ -114,6 +126,7 @@ erDiagram
 | `0009-document-text.js` | `document_pages`; `documents.text_status`, `text_error`, `page_count`. Existing documents keep `text_status` null; the worker marks them `pending` and queues them when it starts. Undo is refused while any page exists. |
 | `0010-proposal-extraction.js` | `proposal_extractions`, `extracted_fields`. Undo is refused while any extraction exists. |
 | `0011-field-review.js` | `extracted_fields`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`. Undo is refused once any field has been reviewed. |
+| `0012-evaluations.js` | `evaluations`, `evaluation_results`, `evaluation_scores`. Undo is refused while any evaluation exists. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;
