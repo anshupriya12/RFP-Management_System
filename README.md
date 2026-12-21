@@ -71,7 +71,26 @@ The schema is managed by migrations in `Brfp/migrations/`. Run them once after s
 
 `npm run db:status` lists applied and pending migrations; `npm run db:migrate:undo` reverts the latest one. A database created by an older version of the app (which built tables at startup) is adopted without changes.
 
-### e. The three backend processes
+### e. Create the first user (login)
+
+Every page and API route needs a login. Create the first admin once (the password is asked at a hidden prompt; it must be at least 12 characters):
+
+`cd Brfp`
+`npm run user:create -- --email you@company.example --name "Your Name" --role admin`
+
+Roles:
+
+| Role | May use |
+|---|---|
+| `admin` | everything, including user management (`/api/v1/users`) |
+| `buyer` | vendors, RFP templates, creating and sending RFPs, analysis |
+| `evaluator` | analysis pages only (read) |
+
+Admins create further users with the same command or the API (`POST /api/v1/users`); there is no user-management page yet. Deactivating a user (`PATCH /api/v1/users/:id` with `{"active": false}`) logs them out everywhere at once.
+
+Set `SESSION_SECRET` in `Brfp/.env` (see `.env.example`). It is required in production (and so in Docker); without it in development, a random one is used and everyone is logged out when the API restarts. With Docker: `docker compose --profile app run --rm api node scripts/createUser.js --email ... --name ... --role admin`.
+
+### f. The three backend processes
 
 The backend is one codebase with three processes. **All three must run** for the full workflow:
 
@@ -85,11 +104,11 @@ The `dev:*` commands restart on code changes (nodemon); the `start*` commands do
 
 **How mail ingestion reads the mailbox.** It opens `INBOX` read-only and remembers the last message it processed (an IMAP UID, stored in the `mail_ingest_state` table), so it never changes read/unread flags and never misses mail: replies that arrive while it is stopped, or that someone has already opened, are picked up the next time it runs. On its first run it looks at mail from the day before the oldest RFP. Each email is stored at most once (by its Message-ID). A reply from an address the RFP was not sent to is stored with status `sender_mismatch` and is not scored; the Analysis page shows it as "Sender not invited".
 
-### f. How to Run Everything Locally
+### g. How to Run Everything Locally
 1. Start PostgreSQL and Redis: `docker compose up -d` (repository root)
 2. Apply database migrations: `cd Brfp` then `npm run db:migrate`
 3. In three terminals, in `Brfp/`: `npm run dev`, `npm run dev:worker`, `npm run dev:mail`
-4. Start the frontend: `cd frfp` then `pnpm dev`
+4. Start the frontend: `cd frfp` then `pnpm dev`, and log in with the user from step e.
 
 Frontend: http://localhost:5173
 Backend: http://localhost:3000
@@ -97,7 +116,7 @@ Backend: http://localhost:3000
 **Or run the backend in Docker** (instead of step 2 and 3; needs `Brfp/.env`):
 `docker compose --profile app up -d --build` builds one image and starts `migrate` (runs once), `api`, `worker` and `mail-ingest`. Stop with `docker compose --profile app down`. Don't run the npm processes at the same time.
 
-### g. Run the tests
+### h. Run the tests
 Backend unit tests (no Docker needed)
 `cd Brfp`
 `npm test`
@@ -122,11 +141,13 @@ Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, IMAP
 
 All routes are under `/api/v1`. Every response carries an `X-Request-Id` header.
 
+**Authentication.** `POST /auth/login` with `{ email, password }` sets an httpOnly session cookie (`rfp.sid`); `POST /auth/logout` ends the session; `GET /auth/me` returns the current user. Every other route except `/health` needs that cookie (401 `UNAUTHENTICATED` without it, 403 `FORBIDDEN` for the wrong role). Every POST/PATCH must also send `X-Requested-With: XMLHttpRequest` (403 `CSRF_CHECK_FAILED` otherwise). Login answers 401 `INVALID_CREDENTIALS` for any wrong email/password, and 429 `TOO_MANY_ATTEMPTS` after 10 failures for one email in 15 minutes.
+
 Errors always look like this (internal details are only in the server log, findable by `requestId`):
 
 `{ "success": false, "message": "vendor_ids must be positive integers", "code": "VALIDATION_ERROR", "requestId": "...", "errors": [{ "field": "vendor_ids.0", "message": "..." }] }`
 
-Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `NOT_FOUND` (404), `CONFLICT` (409), `PAYLOAD_TOO_LARGE` (413), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
+Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` (409), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
 
 The endpoint list below predates the current code in places; it is rewritten in `docs/API_DOCUMENTATION.md`.
 

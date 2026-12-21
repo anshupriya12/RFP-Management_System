@@ -4,6 +4,30 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.9 — Login and roles
+- **No anonymous access.**
+  - Every page and API route except `/health` and login needs a logged-in user.
+  - Roles: `admin` (everything, user management), `buyer` (vendors, RFPs, sending, analysis), `evaluator` (analysis only).
+  - Every route states its roles; a test checks every route for every role.
+- **Sessions:**
+  - An httpOnly, SameSite=Lax cookie; the session is stored in PostgreSQL (table `session`, migration `0004`).
+  - Logout and deactivating a user end sessions on the server at once. A role change logs the user out.
+  - 8-hour idle timeout, and a new session id at every login.
+- **Passwords:** hashed with scrypt (built into Node; argon2 needs a C++ compiler on Windows). At least 12 characters.
+- **Login security:**
+  - wrong password, unknown email and deactivated account get the same answer after the same amount of work;
+  - 10 failed attempts per email per 15 minutes, then 429.
+- **CSRF protection:** every POST/PATCH must carry `X-Requested-With: XMLHttpRequest` (the frontend sends it).
+- `npm run user:create` creates users; the password is typed at a hidden prompt, never passed as an argument or env variable.
+- **Admin API:** `GET/POST /api/v1/users`, `PATCH /api/v1/users/:id`. An admin cannot deactivate themselves or drop their own admin role.
+- Request logs include the user id.
+- **Frontend:**
+  - a login page and a route guard (back to the requested page after login);
+  - the navbar shows only allowed pages, the user's name and a log-out button;
+  - a 401 from any call (expired session) returns to the login page.
+- **New setting:** `SESSION_SECRET` (required in production).
+- **Fix:** the app now loads the model associations itself. Before, only the API process did, so the app on its own (as in tests) failed on `GET /get-procurements`.
+
 ### P0.8 — Reliable mail ingestion
 - **No more lost replies.**
   - Before, an email was marked as read when downloaded, before it was saved: if saving failed, it was never looked at again.

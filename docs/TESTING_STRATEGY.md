@@ -28,6 +28,16 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 - The harness **refuses any database whose name does not end in `_test`**, because the tests drop and recreate every table. Your development database `rfp` is never touched.
 - `tests/support/integrationEnv.js` sets `DB_*` before the app loads. dotenv never overrides variables that are already set, so a developer's `Brfp/.env` cannot point the tests at real data.
 - The integration global setup resets the `rfp_test` schema and runs the real migrations, so every run also tests them. No test uses `sync()` to build the test database.
+- `auth.test.js` (integration) logs in for real against the PostgreSQL session store. It checks:
+  - **every API route for every role** (401 anonymous; 403 for roles not allowed; no 401/403/5xx for allowed roles);
+  - the cookie flags, and identical answers for wrong password, unknown email and deactivated account;
+  - a new session id per login, logout ending the session on the server, and the CSRF header;
+  - the login rate limit, and user management (deactivation and role changes end sessions; no self-lockout);
+  - that logs carry the user id and never passwords or hashes.
+
+  **A new route must be added to its table.**
+- API tests act as a logged-in user: unit tests mock `config/session` with `tests/support/fakeSession.js` (an in-memory store; the `X-Test-User-Id` header picks the user from `unitUsers.js`), and integration tests use `loginAs(app, role)` from `tests/support/integrationAuth.js`, which creates the user and logs in through `/auth/login`.
+- Frontend: `src/auth/auth.test.tsx` renders the real routes, guards, navbar and login page with only the API mocked; `src/api/axiosInstance.test.ts` checks the CSRF header and the 401 handling.
 - `mailSync.test.js` runs mail ingestion against the real test database with a fake mailbox (`FakeMailbox` behaves like an IMAP folder, including the "UID n:*" quirk) and the queue mocked. Sample emails from real clients are in `tests/fixtures/emails/` (Gmail, Outlook, HTML-only, 8-bit UTF-8, forwarded, unrelated, no Message-ID). It covers duplicates, a database or Redis failure part-way through, unparseable mail, downtime, a UIDVALIDITY change and uninvited senders. `imapLifecycle.test.js` (unit) covers the IMAP adapter with a fake connection: read-only mailbox, no `\Seen` changes, UTF-8 split across network chunks, one reconnect per broken connection.
 - `processes.test.js` starts the real API, worker and mail-ingestion processes (child processes, against `rfp_test` and Redis database 15) and checks that each does only its own job, refuses to start with pending migrations, and exits 0 on SIGTERM. Windows has no real SIGTERM (`child.kill('SIGTERM')` ends the process without running its handlers), so the signal is delivered over IPC by `tests/support/signalBridge.js`, which runs exactly the same handlers; a separate test sends the real OS signal and runs on Linux only (CI), and is skipped on Windows.
 - `workerShutdown.test.js` proves the worker finishes a running job before it closes. `lifecycle.test.js` and `imapLifecycle.test.js` (unit) cover the shutdown order, timeouts and the IMAP reconnect guard. The guard can't be seen from outside the process, because `process.exit` also cancels timers, so it is tested directly.
