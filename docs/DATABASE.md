@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0008)
+## Tables (after migration 0009)
 
 ```mermaid
 erDiagram
@@ -17,6 +17,7 @@ erDiagram
     VENDORS ||--o{ PROPOSALS : submits
     PROPOSALS ||--o{ DOCUMENTS : contains
     EMAIL_REPLIES ||--o{ DOCUMENTS : "body + attachments"
+    DOCUMENTS ||--o{ DOCUMENT_PAGES : "text read as"
     USERS ||--o{ AUDIT_LOGS : performs
 ```
 
@@ -32,6 +33,7 @@ erDiagram
 | `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
 | `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
 | `documents` | The parts of a received email: its body and each attachment | See below. |
+| `document_pages` | The text read from a document, one row per page, section or block of rows (P1.6) | See below. |
 | `mail_ingest_state` | IMAP UID cursor per mailbox | |
 | `ai_calls` | One row per LLM call: purpose, prompt id and version, model, tokens, latency, status, the record it was for | Written by the AI gateway (P1.2). Never holds prompt or output text. |
 | `audit_logs` | Who did what to which record (`before`/`after` JSON, reason) | **Append-only**: trigger `audit_logs_append_only` rejects UPDATE and DELETE for every database user. TRUNCATE is allowed, for test resets. |
@@ -73,6 +75,12 @@ erDiagram
 - `status`: `stored` (the file is in storage under `storage_key`) or `rejected` with `reject_reason` (`type_not_allowed`, `type_mismatch`, `macros_not_allowed`, `too_large`, `empty`, `too_many_files`); a rejected file's bytes are not kept.
 - `filename` and `declared_mime_type` are what the email said; `mime_type` is what the content was found to be (`services/ingest/fileType.js`). `size_bytes` and `sha256` describe the content (also for rejected files).
 - `storage_key`: `files/<2 hex>/<sha256>` relative to `STORAGE_DIR` (`services/storage.js`); the same file sent twice is stored once. Raw emails are `raw/<2 hex>/<sha256>.eml`.
+- Text extraction (0009, `workers/documentProcess.js`): `text_status` is `pending` when the document is stored, then `ok`, `low_text` (some page has fewer than 30 visible characters: probably scanned, for OCR in P2.4) or `failed` with `text_error` (`encrypted`, `unreadable`, `too_many_pages`, `too_large_unpacked`, `timeout`, `parser_crashed`, `checksum_mismatch`, `file_missing`, `unsupported`, `processing_failed`). Null for rejected files. `page_count` is the number of `document_pages` rows.
+
+### `document_pages`
+- One row per unit of text with a `locator` saying where it is, for citations: `page 4` (PDF), `section 2: Pricing` (DOCX, split at headings), `Prices!A1:C200` (XLSX, up to 200 rows per page; a sheet name that is not a plain word is quoted), `rows 1-200` (CSV), `email body`, `image` (an empty page: images have no text layer).
+- `position` orders the pages (unique with `document_id`); `content` is the text as read, normalised (Unicode NFC, no NUL bytes, `\n` line endings); spreadsheet rows are cells joined by ` | `. `char_count`, and `low_text` for a page that looks scanned (never set for the email body).
+- Replaced as a whole, in one transaction, when a document is read; deleted with its document.
 
 ## Migrations
 | File | What it does |
@@ -85,6 +93,7 @@ erDiagram
 | `0006-rfp-drafting.js` | `procurement_requests.ai_draft_status`. |
 | `0007-invitation-sending.js` | Adds `sending` to the invitation status. Undo rebuilds the enum type; refused while an invitation is `sending`. |
 | `0008-proposals-documents.js` | `proposals`, `documents`, `email_replies.match_status` and `raw_storage_key`. Backfill: `sender_mismatch` from `ai_status`; one proposal per invitation with a matched reply; one `email_body` document per stored reply. Undo is refused while attachments, unmatched or raw emails, or reviewed proposals exist. |
+| `0009-document-text.js` | `document_pages`; `documents.text_status`, `text_error`, `page_count`. Existing documents keep `text_status` null; the worker marks them `pending` and queues them when it starts. Undo is refused while any page exists. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;

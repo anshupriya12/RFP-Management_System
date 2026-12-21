@@ -4,6 +4,15 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.6 — Text extraction from vendor documents
+- **Every stored document is read into pages of text** (migration `0009`: `document_pages`, and `documents.text_status`, `text_error`, `page_count`), by a new job on the `document-process` queue (`workers/documentProcess.js`), queued by mail ingestion after an email is saved. Documents stored before P1.6, or saved while Redis was down, are queued when the worker starts.
+- **Extractors** (`services/documents/`): PDF per page with pdf.js (`pdfjs-dist` 5.5.207, pinned: 5.6–6.2 have a scripting advisory, and 6.x needs Node 22; JavaScript evaluation is off), DOCX per section with mammoth, XLSX with read-excel-file and CSV with csv-parse in blocks of 200 rows. Each page has a locator (`page 4`, `section 2: Pricing`, `Prices!A1:C200`, `rows 1-200`, `email body`).
+- **Scanned pages** (fewer than 30 visible characters) are flagged `low_text`, and the document too; images are one empty `low_text` page. OCR comes with P2.4.
+- **Untrusted files are parsed in a separate thread** (`runExtraction.js`): 512 MB heap limit, 60 s timeout, a crash ends only the thread. DOCX/XLSX that would unpack to more than 200 MB are refused before parsing. Failures are recorded with a reason (`encrypted`, `unreadable`, `timeout`…); a temporary error (database, disk) is retried, then the document is marked `processing_failed`.
+- **Idempotent:** a document already read is skipped; pages are replaced in one transaction with the document row locked. The stored file's SHA-256 is checked before it is read.
+- **API:** `GET /documents/:id/pages` (buyers and evaluators); `GET /rfps/:id/proposals` adds `text_status`, `text_error` and `page_count` to each document.
+- **Frontend:** the proposals panel shows per file "Reading text…", "Text read (N pages)", "Looks scanned", or why the text could not be read, and checks again every 5 s while a file is being read.
+
 ### P1.5 — Inbound pipeline: proposals and attachments
 - **Replies are matched to the exact invitation** (`services/ingest/matchInvitation.js`): by their reply headers (the invitation's Message-ID), then by the `+rfp-<token>` address they were sent to (works without reply headers and after a re-send), and through the old lists only for RFPs sent before P1.4. The send worker no longer writes `sent_vendors` / `email_message_id`.
 - **Sender check:** the invited address or a colleague at the same company domain is accepted; on public mail domains (gmail.com…) only the exact address. Anyone else is kept as `sender_mismatch`, without a proposal, and not scored.
