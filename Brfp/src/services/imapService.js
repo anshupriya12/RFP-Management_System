@@ -9,28 +9,16 @@ const {
   extractReplyOnly,
   findMatchingRequest,
 } = require('../utils/emailParsing');
+const { imapConfig } = require('../config/env');
 
 const SERVICE_START_TIME = new Date();
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
-const IMAP_CONFIG = {
-  user: process.env.IMAP_USER,
-  password: process.env.IMAP_PASS,
-  host: 'imap.gmail.com',
-  port: 993,
-  tls: true,
-  tlsOptions: {
-    rejectUnauthorized: false,
-    servername: 'imap.gmail.com',
-  },
-};
 
 let imap;
 let reconnectAttempts = 0;
 const MAX_DELAY = 60 * 1000;
 
 function startImapListener() {
-  imap = new Imap(IMAP_CONFIG);
+  imap = new Imap(imapConfig());
 
   imap.once('ready', onReady);
 

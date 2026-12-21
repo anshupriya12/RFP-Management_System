@@ -1,13 +1,36 @@
+// Every value placed in the email comes from users, vendors or the AI, so it is escaped.
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Turns an RFP value from the AI's JSON into plain text: lists become comma-separated,
+// nested objects become "key: value; key: value".
+function formatValue(value) {
+  if (value === null || value === undefined) return '';
+  if (Array.isArray(value)) return value.map(formatValue).filter(Boolean).join(', ');
+  if (typeof value === 'object') {
+    return Object.entries(value)
+      .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${formatValue(v)}`)
+      .join('; ');
+  }
+  return String(value);
+}
+
 function buildRfpEmailTemplate(vendorName, rfpData) {
   const fieldsHtml = Object.entries(rfpData || {})
     .map(
       ([key, value]) => `
         <tr>
           <td style="padding:10px;font-weight:600;color:#444;">
-            ${key.replace(/_/g, ' ')}
+            ${escapeHtml(key.replace(/_/g, ' '))}
           </td>
           <td style="padding:10px;color:#555;">
-            ${value}
+            ${escapeHtml(formatValue(value))}
           </td>
         </tr>
       `
@@ -48,7 +71,7 @@ function buildRfpEmailTemplate(vendorName, rfpData) {
             <td style="padding:30px;">
 
               <p style="font-size:16px;color:#333;">
-                Hello <strong>${vendorName}</strong>,
+                Hello <strong>${escapeHtml(vendorName)}</strong>,
               </p>
 
               <p style="font-size:15px;color:#555;line-height:1.6;">
@@ -107,4 +130,6 @@ function buildRfpEmailTemplate(vendorName, rfpData) {
 
 module.exports = {
   buildRfpEmailTemplate,
+  escapeHtml,
+  formatValue,
 };

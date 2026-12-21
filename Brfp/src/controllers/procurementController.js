@@ -1,5 +1,6 @@
 const Template = require('../models/templateModal');
 const ProcurementRequest = require('../models/procurementRequest');
+const Vendor = require('../models/vendorModel');
 const sendMail = require('../services/mailService');
 const { buildRfpEmailTemplate } = require('../utils/emailTemplates');
 const { generateProcurementJSON } = require('../services/geminiService');
@@ -131,21 +132,41 @@ const currentTemplate = async (req, res) => {
   }
 };
 
+const MAX_VENDORS_PER_SEND = 50;
+
+// Recipients and content always come from the database, never from the request body:
+// the client only says which RFP to send to which registered vendors.
 const mail = async (req, res) => {
   try {
-    const { vendors = [], rfp, rfp_id } = req.body;
+    const { rfp_id, vendor_ids } = req.body;
 
-    if (!rfp_id) {
+    if (!Number.isInteger(rfp_id) || rfp_id < 1) {
       return res.status(400).json({
         success: false,
         message: 'rfp_id is required',
       });
     }
 
-    if (!vendors.length) {
+    if (!Array.isArray(vendor_ids) || vendor_ids.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'No vendors provided',
+      });
+    }
+
+    if (!vendor_ids.every((id) => Number.isInteger(id) && id > 0)) {
+      return res.status(400).json({
+        success: false,
+        message: 'vendor_ids must be positive integers',
+      });
+    }
+
+    const uniqueIds = [...new Set(vendor_ids)];
+
+    if (uniqueIds.length > MAX_VENDORS_PER_SEND) {
+      return res.status(400).json({
+        success: false,
+        message: `At most ${MAX_VENDORS_PER_SEND} vendors per request`,
       });
     }
 
@@ -158,9 +179,22 @@ const mail = async (req, res) => {
       });
     }
 
-    const results = await Promise.all(
+    const vendors = await Vendor.findAll({ where: { id: uniqueIds } });
+    const foundIds = new Set(vendors.map((v) => v.id));
+    const unknownIds = uniqueIds.filter((id) => !foundIds.has(id));
+
+    if (unknownIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: `Unknown vendor ids: ${unknownIds.join(', ')}`,
+      });
+    }
+
+    // allSettled: if one send fails, the Message-IDs of the emails that did go out are
+    // still saved, so those vendors' replies can be matched to this RFP.
+    const outcomes = await Promise.allSettled(
       vendors.map(async (vendor) => {
-        const html = buildRfpEmailTemplate(vendor.vendor_name, rfp);
+        const html = buildRfpEmailTemplate(vendor.vendor_name, record.ai_response);
 
         const messageId = await sendMail({
           to: vendor.vendor_email,
@@ -168,29 +202,48 @@ const mail = async (req, res) => {
           html,
         });
 
-        return {
-          email: vendor.vendor_email,
-          messageId,
-        };
+        return { email: vendor.vendor_email, messageId };
       })
     );
 
-    const sentVendors = results.map((r) => r.email);
-    const messageIds = results.map((r) => r.messageId);
-
-    const oldIds = Array.isArray(record.email_message_id) ? record.email_message_id : [];
-
-    await record.update({
-      sent_vendors: [...new Set([...(record.sent_vendors || []), ...sentVendors])],
-
-      email_message_id: [...new Set([...oldIds, ...messageIds])],
+    const sent = [];
+    const failed = [];
+    outcomes.forEach((outcome, i) => {
+      if (outcome.status === 'fulfilled') {
+        sent.push(outcome.value);
+      } else {
+        console.error(`Sending RFP ${record.id} to vendor ${vendors[i].id} failed:`, outcome.reason?.message);
+        failed.push(vendors[i].vendor_email);
+      }
     });
+
+    const sentVendors = sent.map((r) => r.email);
+    const messageIds = sent.map((r) => r.messageId);
+
+    if (sent.length) {
+      const oldIds = Array.isArray(record.email_message_id) ? record.email_message_id : [];
+
+      await record.update({
+        sent_vendors: [...new Set([...(record.sent_vendors || []), ...sentVendors])],
+        email_message_id: [...new Set([...oldIds, ...messageIds])],
+      });
+    }
+
+    if (!sent.length) {
+      return res.status(502).json({
+        success: false,
+        message: 'Failed to send emails',
+        sent_vendors: [],
+        failed,
+      });
+    }
 
     return res.json({
       success: true,
-      message: 'Emails sent successfully',
+      message: failed.length ? 'Some emails could not be sent' : 'Emails sent successfully',
       sent_vendors: sentVendors,
       message_ids: messageIds,
+      failed,
     });
   } catch (error) {
     console.error('Mail Error:', error);

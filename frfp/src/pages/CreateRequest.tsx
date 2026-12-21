@@ -102,17 +102,25 @@ function CreateRequest() {
 
   const sendEmailToVendors = async () => {
     setLoadingAI(true);
-    const finalSelected = vendors.filter((v) => selectedVendors[v.id]);
+    // Only ids are sent: the server builds the email from the stored RFP and vendor records.
+    const vendorIds = vendors.filter((v) => selectedVendors[v.id]).map((v) => v.id);
 
-    await axiosInstance.post('/api/v1/send-email', {
-      vendors: finalSelected,
-      rfp: aiResult,
-      rfp_id: currRecordId,
-    });
-
-    setMessages((prev) => [...prev, { role: 'assistant', text: 'Email sent successfully' }]);
-
-    setLoadingAI(false);
+    let text = 'Emails could not be sent';
+    try {
+      const res = await axiosInstance.post('/api/v1/send-email', {
+        rfp_id: currRecordId,
+        vendor_ids: vendorIds,
+      });
+      text = res.data.message;
+      if (res.data.failed?.length) {
+        text += `: ${res.data.failed.join(', ')}`;
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setMessages((prev) => [...prev, { role: 'assistant', text }]);
+      setLoadingAI(false);
+    }
   };
 
   // useEffect(()=>{
