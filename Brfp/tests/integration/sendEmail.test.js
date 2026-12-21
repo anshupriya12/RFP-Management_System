@@ -20,7 +20,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
-  jest.spyOn(console, 'error').mockImplementation(() => {});
   rfp = await ProcurementRequest.create({
     user_prompt: '50 laptops',
     template_fields: [],
@@ -66,7 +65,11 @@ test('rejects unknown vendor ids and sends nothing', async () => {
   const res = await send({ rfp_id: rfp.id, vendor_ids: [acme.id, 999] });
 
   expect(res.status).toBe(400);
-  expect(res.body).toMatchObject({ success: false, message: 'Unknown vendor ids: 999' });
+  expect(res.body).toMatchObject({
+    success: false,
+    code: 'UNKNOWN_VENDORS',
+    message: 'Unknown vendor ids: 999',
+  });
   expect(sendMail).not.toHaveBeenCalled();
 });
 
@@ -103,7 +106,11 @@ test('reports 502 when every send fails, and saves nothing', async () => {
   const res = await send({ rfp_id: rfp.id, vendor_ids: [acme.id] });
 
   expect(res.status).toBe(502);
-  expect(res.body).toMatchObject({ success: false, failed: ['sales@acme.example'] });
+  expect(res.body).toMatchObject({
+    success: false,
+    code: 'EMAIL_SEND_FAILED',
+    failed: ['sales@acme.example'],
+  });
   await rfp.reload();
   expect(rfp.email_message_id).toEqual([]);
 });

@@ -79,3 +79,29 @@ test.failing('a duplicate email keeps the conversation on the email step', async
   expect(res.body.success).toBe(false);
   expect(res.body.step).toBe(1);
 });
+
+test('two chats finishing with the same email: the second gets 409, not a 500', async () => {
+  // Both conversations pass the email step before either is completed, so the
+  // database's unique constraint is what stops the duplicate.
+  const start = async () => (await request(app).get('/api/v1/start-chat-session')).body.data.conversation_id;
+  const a = await start();
+  const b = await start();
+  for (const id of [a, b]) {
+    await request(app).post('/api/v1/create-vendor').send({ conversation_id: id, username: 'Acme' });
+    await request(app).post('/api/v1/create-vendor').send({ conversation_id: id, email: 'race@acme.example' });
+  }
+
+  const first = await request(app).post('/api/v1/enter-vendor').send({ conversation_id: a, description: 'IT' });
+  const second = await request(app).post('/api/v1/enter-vendor').send({ conversation_id: b, description: 'IT' });
+
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(409);
+  expect(second.body).toMatchObject({ success: false, code: 'CONFLICT' });
+  expect(JSON.stringify(second.body)).not.toMatch(/Sequelize|unique|vendors_vendor_email/i);
+});
+
+test('replies for an unknown procurement request: an empty list', async () => {
+  const res = await request(app).get('/api/v1/get-procurements/424242');
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({ success: true, data: [] });
+});

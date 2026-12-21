@@ -19,8 +19,6 @@ function makeReply(fields) {
 const job = (data, extra = {}) => ({ id: `reply-${data.reply_id}`, data, ...extra });
 
 beforeEach(() => {
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
-  jest.spyOn(console, 'error').mockImplementation(() => {});
   ProcurementRequest.findByPk.mockResolvedValue({ id: 1, ai_response: { title: '50 laptops' } });
   analyzeWithAI.mockResolvedValue({ score: 8, reason: 'ok' });
 });

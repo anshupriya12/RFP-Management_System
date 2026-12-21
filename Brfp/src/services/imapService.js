@@ -10,6 +10,7 @@ const {
   findMatchingRequest,
 } = require('../utils/emailParsing');
 const { imapConfig } = require('../config/env');
+const logger = require('../utils/logger').child({ module: 'imap' });
 
 const SERVICE_START_TIME = new Date();
 
@@ -23,12 +24,12 @@ function startImapListener() {
   imap.once('ready', onReady);
 
   imap.on('error', (err) => {
-    console.error('IMAP error:', err.message);
+    logger.error({ err }, 'IMAP error');
     reconnect();
   });
 
   imap.once('end', () => {
-    console.warn('IMAP connection ended');
+    logger.warn('IMAP connection ended');
     reconnect();
   });
 
@@ -39,7 +40,7 @@ function onReady() {
   reconnectAttempts = 0;
   imap.openBox('INBOX', false, (err, box) => {
     if (err) {
-      console.error('Failed to open INBOX:', err.message);
+      logger.error({ err }, 'Failed to open INBOX');
       reconnect();
       return;
     }
@@ -59,7 +60,6 @@ function reconnect() {
 }
 
 function checkNewMail() {
-  console.log('iamp working');
   if (!imap || imap.state !== 'authenticated') return;
 
   const sinceDate = SERVICE_START_TIME.toUTCString();
@@ -82,7 +82,7 @@ function handleMessage(msg) {
       const parsed = await simpleParser(raw);
       await processEmail(parsed);
     } catch (e) {
-      console.error('Mail parse failed:', e.message);
+      logger.error({ err: e }, 'Mail parse failed');
     }
   });
 }
@@ -104,10 +104,10 @@ async function processEmail(parsed) {
 
     referenceIds = [...new Set(referenceIds)];
 
-    console.log('Searching DB for normalized references:', referenceIds);
+    logger.debug({ referenceCount: referenceIds.length }, 'Matching reply to a sent RFP');
 
     if (referenceIds.length === 0) {
-      console.warn('No valid references found in email headers.');
+      logger.warn('Reply has no In-Reply-To or References headers; ignored');
       return;
     }
 
@@ -122,7 +122,7 @@ async function processEmail(parsed) {
     const matchedRequest = findMatchingRequest(allRequests, referenceIds);
 
     if (!matchedRequest) {
-      console.warn('Reply does not reference any sent RFP; ignored.');
+      logger.warn('Reply does not reference any sent RFP; ignored');
       return;
     }
 
@@ -134,7 +134,7 @@ async function processEmail(parsed) {
       procurement_request_id: matchedRequest.id,
     });
 
-    console.log(`Reply saved! Request ID: ${matchedRequest.id} | Reply ID: ${savedReply.id}`);
+    logger.info({ rfpId: matchedRequest.id, replyId: savedReply.id }, 'Vendor reply saved');
 
     // One job per reply. The job id makes BullMQ ignore a second job for the same reply.
     await emailQueue.add(
@@ -149,7 +149,7 @@ async function processEmail(parsed) {
       }
     );
   } catch (err) {
-    console.error('Failed to process email:', err);
+    logger.error({ err }, 'Failed to process email');
   }
 }
 

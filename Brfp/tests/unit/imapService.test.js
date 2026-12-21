@@ -2,6 +2,11 @@
 // database are mocked.
 
 jest.mock('imap', () => jest.fn());
+jest.mock('../../src/utils/logger', () => {
+  const log = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  log.child = () => log;
+  return log;
+});
 jest.mock('../../src/queue/emailQueue', () => ({ add: jest.fn() }));
 jest.mock('../../src/models/EmailReply', () => ({ create: jest.fn() }));
 jest.mock('../../src/models/procurementRequest', () => ({ findAll: jest.fn() }));
@@ -10,6 +15,10 @@ const emailQueue = require('../../src/queue/emailQueue');
 const EmailReply = require('../../src/models/EmailReply');
 const ProcurementRequest = require('../../src/models/procurementRequest');
 const { processEmail } = require('../../src/services/imapService');
+const logger = require('../../src/utils/logger');
+
+const loggedText = () =>
+  JSON.stringify(['debug', 'info', 'warn', 'error'].flatMap((level) => logger[level].mock.calls));
 
 function parsedReply(fields = {}) {
   return {
@@ -23,9 +32,6 @@ function parsedReply(fields = {}) {
 }
 
 beforeEach(() => {
-  jest.spyOn(console, 'log').mockImplementation(() => {});
-  jest.spyOn(console, 'warn').mockImplementation(() => {});
-  jest.spyOn(console, 'error').mockImplementation(() => {});
   ProcurementRequest.findAll.mockResolvedValue([
     { id: 3, email_message_id: ['sent-1@smtp.example.com'] },
   ]);
@@ -58,5 +64,13 @@ test('ignores a reply that matches no sent RFP, without storing or queueing it',
 
   expect(EmailReply.create).not.toHaveBeenCalled();
   expect(emailQueue.add).not.toHaveBeenCalled();
-  expect(console.error).not.toHaveBeenCalled();
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(logger.warn).toHaveBeenCalledWith('Reply does not reference any sent RFP; ignored');
+});
+
+test('logs ids only, never the text of the vendor email', async () => {
+  await processEmail(parsedReply());
+
+  expect(logger.info).toHaveBeenCalledWith({ rfpId: 3, replyId: 17 }, 'Vendor reply saved');
+  expect(loggedText()).not.toContain('$900');
 });

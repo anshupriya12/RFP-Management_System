@@ -4,6 +4,7 @@ const { Op } = require('sequelize');
 const EmailReply = require('../models/EmailReply');
 const ProcurementRequest = require('../models/procurementRequest');
 const { analyzeWithAI } = require('../services/aiAnalyzer');
+const logger = require('../utils/logger').child({ module: 'worker' });
 
 // Scores the one reply named in the job. Safe to run more than once for the same reply.
 async function processReplyJob(job) {
@@ -11,13 +12,13 @@ async function processReplyJob(job) {
 
   if (!replyId) {
     // Jobs queued before P0.3 carry only proc_id and cannot say which reply they mean.
-    console.warn(`Job ${job.id} has no reply_id; skipped`);
+    logger.warn({ jobId: job.id }, 'Job has no reply_id; skipped');
     return { skipped: 'no_reply_id' };
   }
 
   const reply = await EmailReply.findByPk(replyId);
   if (!reply) {
-    console.warn(`Job ${job.id}: reply ${replyId} not found; skipped`);
+    logger.warn({ jobId: job.id, replyId }, 'Reply not found; skipped');
     return { skipped: 'reply_not_found' };
   }
 
@@ -29,7 +30,7 @@ async function processReplyJob(job) {
   if (!procurementRequest) {
     // Retrying cannot help: there is nothing to score the reply against.
     await reply.update({ ai_status: 'failed' });
-    console.warn(`Job ${job.id}: reply ${replyId} has no procurement request; marked failed`);
+    logger.warn({ jobId: job.id, replyId }, 'Reply has no procurement request; marked failed');
     return { skipped: 'procurement_request_not_found' };
   }
 
@@ -47,7 +48,7 @@ async function handleFailedJob(job, err) {
   if (job.attemptsMade < attempts) return;
 
   const replyId = job.data?.reply_id;
-  console.error(`Job ${job.id} failed after ${job.attemptsMade} attempt(s): ${err?.message}`);
+  logger.error({ err, jobId: job.id, replyId, attempts: job.attemptsMade }, 'Job failed after its last attempt');
   if (!replyId) return;
 
   await EmailReply.update(
