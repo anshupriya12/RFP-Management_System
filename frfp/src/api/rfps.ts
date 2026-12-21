@@ -106,6 +106,19 @@ export interface Proposal {
   vendor: { id: number; name: string; email: string } | null;
   last_received_at: string | null;
   documents: ProposalDocument[];
+  // Field counts of the current extraction (P1.7); null before the first one.
+  extraction: ExtractionSummary | null;
+}
+
+export interface ExtractionSummary {
+  total: number;
+  verified: number;
+  quote_not_found: number;
+  inconsistent: number;
+  conflicting: number;
+  missing: number;
+  human_verified: number;
+  human_edited: number;
 }
 
 // A plain link: the browser sends the session cookie and saves the file itself.

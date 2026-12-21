@@ -3,6 +3,7 @@
 const ProcurementRequest = require('../models/procurementRequest');
 const { Proposal, Vendor, Document, DocumentPage, EmailReply } = require('../models/index');
 const AppError = require('../utils/AppError');
+const { summariesFor } = require('./extraction/extractionService');
 
 // What the client sees of a document: never the storage key, the hash or the email text.
 function documentView(doc) {
@@ -43,6 +44,9 @@ async function listProposals(rfpId) {
     ],
   });
 
+  // Field counts of each proposal's current extraction (P1.7), null before the first one.
+  const summaries = await summariesFor(proposals.map((p) => p.id));
+
   return proposals.map((p) => {
     const documents = p.documents.map(documentView);
     return {
@@ -51,6 +55,7 @@ async function listProposals(rfpId) {
       vendor: p.vendor ? { id: p.vendor.id, name: p.vendor.vendor_name, email: p.vendor.vendor_email } : null,
       last_received_at: documents.reduce((latest, d) => (!latest || d.received_at > latest ? d.received_at : latest), null),
       documents,
+      extraction: summaries.get(p.id) ?? null,
     };
   });
 }

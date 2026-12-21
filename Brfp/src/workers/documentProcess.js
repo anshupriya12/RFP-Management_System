@@ -7,7 +7,7 @@
 //
 // Idempotent: a document whose text was already read is left alone, and the pages are replaced
 // in one transaction, so a job that runs twice leaves one set of pages. Parsing happens in a
-// separate thread (services/documents/runExtraction.js). Logs ids and counts, never text.
+// separate process (services/documents/runExtraction.js). Logs ids and counts, never text.
 const fs = require('fs');
 const { sequelize } = require('../config/db');
 const Document = require('../models/Document');
@@ -16,6 +16,7 @@ const EmailReply = require('../models/EmailReply');
 const storage = require('../services/storage');
 const { runExtraction } = require('../services/documents/runExtraction');
 const { ExtractionError, toPages } = require('../services/documents/pages');
+const { requestExtraction } = require('../services/extraction/extractionService');
 const logger = require('../utils/logger').child({ module: 'document-process' });
 
 // The extractor for each stored type (the MIME types attachmentRules.js assigns).
@@ -111,6 +112,15 @@ async function processDocumentJob(job) {
       },
       'Document text read'
     );
+  // The last document of a proposal to be read starts its extraction (P1.7). The document is
+  // done either way: if queueing fails, the worker's start-up requeue picks the proposal up.
+  if (saved && document.proposal_id) {
+    try {
+      await requestExtraction(document.proposal_id);
+    } catch (err) {
+      logger.warn({ err: { name: err?.name }, documentId, proposalId: document.proposal_id }, 'Could not request proposal extraction');
+    }
+  }
   return outcome.status;
 }
 

@@ -5,6 +5,7 @@ const { processReplyJob, handleFailedJob } = require('./replyAnalysis');
 const { processDraftJob, handleFailedDraftJob } = require('./rfpDrafting');
 const { processInvitationJob, handleFailedInvitationJob } = require('./sendInvitation');
 const { processDocumentJob, handleFailedDocumentJob } = require('./documentProcess');
+const { processExtractionJob, handleFailedExtractionJob } = require('./proposalExtract');
 const { mailConfig } = require('../config/env');
 const logger = require('../utils/logger').child({ module: 'worker' });
 
@@ -65,7 +66,7 @@ function createInvitationWorker({ concurrency = 2 } = {}) {
 }
 
 // Reads the text of received documents (P1.6). No AI calls, so no limiter: each job parses in
-// its own thread (up to 512 MB), and the concurrency bounds how many run at once.
+// its own process (up to 512 MB), and the concurrency bounds how many run at once.
 function createDocumentWorker({ concurrency = 2 } = {}) {
   const worker = new Worker('document-process', processDocumentJob, { connection, concurrency });
   worker.on('failed', (job, err) => {
@@ -77,4 +78,18 @@ function createDocumentWorker({ concurrency = 2 } = {}) {
   return worker;
 }
 
-module.exports = { createWorker, createDraftWorker, createInvitationWorker, createDocumentWorker };
+// Extracts proposals (P1.7). One AI call per job (plus a possible repair): the AI limiter applies.
+function createExtractionWorker({ concurrency = 2 } = {}) {
+  const worker = new Worker('proposal-extract', processExtractionJob, {
+    connection,
+    concurrency,
+    limiter: { max: aiConfig().rateLimitPerMinute, duration: 60_000 },
+  });
+  worker.on('failed', (job, err) => {
+    handleFailedExtractionJob(job, err).catch((e) => logger.error({ err: e, jobId: job?.id }, 'Could not record extraction failure'));
+  });
+  worker.on('error', (err) => logger.error({ err }, 'Extraction worker error'));
+  return worker;
+}
+
+module.exports = { createWorker, createDraftWorker, createInvitationWorker, createDocumentWorker, createExtractionWorker };

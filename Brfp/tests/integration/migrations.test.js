@@ -80,7 +80,7 @@ beforeAll(async () => {
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
   ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
-   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'index'].forEach((m) =>
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -151,6 +151,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0007-invitation-sending.js',
     '0008-proposals-documents.js',
     '0009-document-text.js',
+    '0010-proposal-extraction.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -194,7 +195,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0009 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0010 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -386,6 +387,20 @@ describe('0005 data model v2', () => {
     await db.query('DELETE FROM document_pages');
     await migrator.down({ to: '0009-document-text.js' });
     expect(await tablesIn(db)).not.toContain('document_pages');
+    await migrator.up();
+  });
+
+  test('0010: undo is refused while an extraction exists', async () => {
+    const migrator = createMigrator(db);
+    const [{ id }] = await select('SELECT min(id) AS id FROM proposals');
+    await db.query(`
+      INSERT INTO proposal_extractions (proposal_id, status, prompt_id, prompt_version, model, input_hash, page_count, input_chars, "createdAt", "updatedAt")
+      VALUES (${id}, 'succeeded', 'extract_proposal', 'v1', 'm', '${'a'.repeat(64)}', 1, 10, now(), now())`);
+    await expect(migrator.down({ to: '0010-proposal-extraction.js' })).rejects.toThrow(/Refusing to undo 0010: proposal_extractions has 1 row/);
+
+    await db.query('DELETE FROM proposal_extractions');
+    await migrator.down({ to: '0010-proposal-extraction.js' });
+    expect(await tablesIn(db)).not.toContain('extracted_fields');
     await migrator.up();
   });
 });

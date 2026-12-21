@@ -14,6 +14,7 @@ const PROPOSAL: Proposal = {
   status: 'received',
   vendor: { id: 5, name: 'Acme', email: 'sales@acme.example' },
   last_received_at: '2026-12-22T10:00:00.000Z',
+  extraction: null,
   documents: [
     {
       id: 10,
@@ -138,4 +139,35 @@ test('shows a failure, and Refresh loads again', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByRole('link', { name: 'quote.pdf' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('shows what the extraction found, and checks again while a proposal is being extracted', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const summary = {
+    total: 14,
+    verified: 9,
+    quote_not_found: 1,
+    inconsistent: 1,
+    conflicting: 0,
+    missing: 3,
+    human_verified: 0,
+    human_edited: 0,
+  };
+  get.mockResolvedValueOnce({ data: { data: [{ ...PROPOSAL, status: 'processing' }] } });
+  get.mockResolvedValueOnce({
+    data: { data: [{ ...PROPOSAL, status: 'needs_review', extraction: summary }] },
+  });
+  render(<ProposalsPanel rfpId={7} />);
+
+  expect(await screen.findByText(/Extracting prices and terms/)).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(await screen.findByText(/Extracted 14 values/)).toHaveTextContent(
+    'Extracted 14 values: 9 verified, 2 to check, 3 not stated.'
+  );
+});
+
+test('says when the extraction failed', async () => {
+  get.mockResolvedValueOnce({ data: { data: [{ ...PROPOSAL, status: 'failed' }] } });
+  render(<ProposalsPanel rfpId={7} />);
+  expect(await screen.findByText(/could not be extracted\.$/)).toBeInTheDocument();
 });

@@ -13,6 +13,8 @@ const AuditLog = require('./AuditLog');
 const Proposal = require('./Proposal');
 const Document = require('./Document');
 const DocumentPage = require('./DocumentPage');
+const ProposalExtraction = require('./ProposalExtraction');
+const ExtractedField = require('./ExtractedField');
 
 ProcurementRequest.hasMany(EmailReply, {
   foreignKey: 'procurement_request_id',
@@ -53,6 +55,12 @@ EmailReply.hasMany(Document, { foreignKey: 'email_reply_id', as: 'documents', ..
 Document.belongsTo(EmailReply, { foreignKey: 'email_reply_id', as: 'emailReply', ...query });
 Document.hasMany(DocumentPage, { foreignKey: 'document_id', as: 'pages', ...query });
 DocumentPage.belongsTo(Document, { foreignKey: 'document_id', as: 'document', ...query });
+Proposal.hasMany(ProposalExtraction, { foreignKey: 'proposal_id', as: 'extractions', ...query });
+ProposalExtraction.belongsTo(Proposal, { foreignKey: 'proposal_id', as: 'proposal', ...query });
+ProposalExtraction.hasMany(ExtractedField, { foreignKey: 'extraction_id', as: 'fields', ...query });
+ExtractedField.belongsTo(ProposalExtraction, { foreignKey: 'extraction_id', as: 'extraction', ...query });
+ExtractedField.belongsTo(Document, { foreignKey: 'evidence_document_id', as: 'evidenceDocument', ...query });
+ExtractedField.belongsTo(RfpRequirement, { foreignKey: 'requirement_id', as: 'requirement', ...query });
 
 AuditLog.belongsTo(User, { foreignKey: 'actor_user_id', as: 'actor', ...query });
 
@@ -69,4 +77,6 @@ module.exports = {
   Proposal,
   Document,
   DocumentPage,
+  ProposalExtraction,
+  ExtractedField,
 };

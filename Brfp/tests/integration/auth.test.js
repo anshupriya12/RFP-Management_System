@@ -155,6 +155,8 @@ describe('who may use which route', () => {
     ['get', '/api/v1/rfps/1/proposals', ['buyer', 'evaluator']],
     ['get', '/api/v1/documents/1/download', ['buyer', 'evaluator']],
     ['get', '/api/v1/documents/1/pages', ['buyer', 'evaluator']],
+    ['get', '/api/v1/proposals/1/extraction', ['buyer', 'evaluator']],
+    ['post', '/api/v1/proposals/1/extract', ['buyer']],
     ['get', '/api/v1/get-procurements', ['buyer', 'evaluator']],
     ['get', '/api/v1/get-procurements/1', ['buyer', 'evaluator']],
     ['get', '/api/v1/users', []],

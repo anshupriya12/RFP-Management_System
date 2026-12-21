@@ -58,6 +58,34 @@ function TextStatus({ doc }: { doc: ProposalDocument }) {
   }
 }
 
+// Where the proposal is in the pipeline (P1.7), and what its extraction found.
+function ExtractionLine({ proposal }: { proposal: Proposal }) {
+  const s = proposal.extraction;
+  if (proposal.status === 'processing') {
+    return <p className="text-sm text-gray-500">Extracting prices and terms…</p>;
+  }
+  if (proposal.status === 'failed') {
+    return (
+      <p className="text-sm text-red-600">
+        The prices and terms could not be extracted
+        {s ? '; the last successful extraction is shown' : ''}.
+      </p>
+    );
+  }
+  if (!s) return null;
+  const toCheck = s.quote_not_found + s.inconsistent + s.conflicting;
+  return (
+    <p className="text-sm">
+      Extracted {s.total} values:{' '}
+      <span className="text-green-700">
+        {s.verified + s.human_verified + s.human_edited} verified
+      </span>
+      {toCheck > 0 && <span className="text-amber-700">, {toCheck} to check</span>}
+      {s.missing > 0 && <span className="text-gray-500">, {s.missing} not stated</span>}.
+    </p>
+  );
+}
+
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -110,8 +138,10 @@ function ProposalsPanel({ rfpId }: { rfpId: number }) {
         if (!active) return;
         setProposals(next);
         setError('');
-        // While a document is still being read, check again shortly.
-        if (next.some((p) => p.documents.some((d) => d.text_status === 'pending'))) {
+        // While a document is being read or a proposal extracted, check again shortly.
+        const busy = (p: Proposal) =>
+          p.status === 'processing' || p.documents.some((d) => d.text_status === 'pending');
+        if (next.some(busy)) {
           poll = setTimeout(() => setReload((n) => n + 1), TEXT_POLL_MS);
         }
       })
@@ -162,6 +192,7 @@ function ProposalsPanel({ rfpId }: { rfpId: number }) {
               </span>
             )}
           </h3>
+          <ExtractionLine proposal={p} />
           <ul className="text-sm space-y-0.5 mt-1">
             {p.documents.map((doc) => (
               <DocumentRow key={doc.id} doc={doc} />

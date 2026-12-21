@@ -74,6 +74,7 @@ describe('GET /rfps/:id/proposals', () => {
         status: 'received',
         vendor: { id: 1, name: 'Acme', email: 'sales@acme.example' },
         last_received_at: '2026-12-22T10:00:00.000Z',
+        extraction: null, // not extracted yet (P1.7)
         documents: [
           expect.objectContaining({
             source: 'email_body',
