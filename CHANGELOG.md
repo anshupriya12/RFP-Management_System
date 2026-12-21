@@ -4,6 +4,16 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P0.5 — Central error handling, validation and structured logging
+- **No internal errors reach clients.** One error handler builds every error response: `{ success: false, message, code, requestId }`, plus `errors: [{ field, message }]` for validation. The 10 `error: error.message` leaks are gone; details are logged with the request id.
+- **Every route that takes input is validated with Zod** (`validators/`). Bad input now gets 400 with field errors instead of reaching the database (e.g. `GET /get-procurements/abc` was a 500 with a Postgres message).
+- Correct statuses: unknown routes → JSON 404; malformed JSON → 400 `INVALID_JSON`; oversized body → 413; duplicate vendor email → 409 `CONFLICT` (was 500); Gemini failure or invalid AI output while drafting an RFP → 502 `AI_ERROR`.
+- **Structured logging** with pino and pino-http: one JSON line per request with a request id (reused from a safe `X-Request-Id`, returned in the response header). Readable output in a development terminal. Configurable with `LOG_LEVEL`.
+- All `console.*` calls replaced; debug leftovers removed. Logs contain ids, counts and lengths only: no request bodies, headers, email bodies or AI output text (tested).
+- CORS now runs before the body parser, so 400/413 body errors are readable by the frontend.
+- Controllers no longer repeat try/catch: Express 5 forwards async errors to the error handler.
+- Success responses are unchanged; unifying them to `{ success, message, data }` is part of P0.10.
+
 ### Dependency security update
 - Backend: `npm audit fix` (lockfile only, all within existing version ranges). Production issues 25 → 7; all 3 critical (including `cross-spawn`) and the `body-parser` denial-of-service fixed.
 - Frontend: `pnpm update` within existing major versions (no major bumps; the Node 20 test pins are unchanged). `pnpm audit`: 118 → 0.

@@ -106,6 +106,17 @@ Frontend: React, TypeScript, Vite, Tailwind CSS, Axios
 Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, IMAP + Mailparser
 
 ## 3. API Documentation
+
+All routes are under `/api/v1`. Every response carries an `X-Request-Id` header.
+
+Errors always look like this (internal details are only in the server log, findable by `requestId`):
+
+`{ "success": false, "message": "vendor_ids must be positive integers", "code": "VALIDATION_ERROR", "requestId": "...", "errors": [{ "field": "vendor_ids.0", "message": "..." }] }`
+
+Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `NOT_FOUND` (404), `CONFLICT` (409), `PAYLOAD_TOO_LARGE` (413), `INTERNAL_ERROR` (500), `AI_ERROR` (502), `EMAIL_SEND_FAILED` (502).
+
+The endpoint list below predates the current code in places; it is rewritten in `docs/API_DOCUMENTATION.md`.
+
 Procurement APIs
 (i) Create RFP Template Items
 

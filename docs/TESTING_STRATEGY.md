@@ -17,7 +17,9 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 ### Backend unit tests
 - Pure logic, plus modules whose I/O is mocked with `jest.mock`.
 - Gemini (`@google/genai`), the database models and `mailService` are always mocked. `mailService` opens an SMTP connection as soon as it is loaded, so any test that loads `src/app.js` must mock it.
-- API tests use supertest against the Express `app` without starting a server, and only cover requests that are rejected before touching the database.
+- API tests use supertest against the Express `app` without starting a server. `errorHandling.test.js` mocks the models and services and replaces `utils/logger.js` with a pino logger that writes to memory, so tests can assert what is (and is never) logged.
+- The logger is silent under Jest (`NODE_ENV=test`). Tests that check logging mock `utils/logger.js` instead of spying on `console`, which `src/` no longer uses.
+- `sourceRules.test.js` scans `src/` for rules that are easy to check mechanically: no `console.*`, no `error: err.message` in responses. `env.test.js` checks that TLS verification is never disabled.
 - `uuid` v13 is ESM-only and Jest's module loader cannot `require()` it on Node 20, so Jest maps it to `tests/support/uuid.js` (Node's `crypto.randomUUID`). This mapping goes away when the vendor chat is replaced (P1.11).
 
 ### Backend integration tests
