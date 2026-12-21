@@ -4,6 +4,17 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.4 — Invitations through a queue
+- **Sending no longer happens inside the HTTP request.** `POST /api/v1/rfps/:id/invitations` records one invitation per vendor and answers 202 at once; the worker sends one email per job (queue `rfp-invitations`, `workers/sendInvitation.js`), at most `MAIL_SEND_PER_MINUTE` (default 20) a minute.
+- **Each vendor succeeds or fails on its own.** Temporary SMTP errors (connection, timeouts, 4xx) are retried 3 times with backoff; permanent ones (5xx, bad login) fail at once. Every invitation ends `sent` or `failed` with a code the editor explains.
+- **No double sends.** The invitation is marked `sending` (migration `0007`) before the email goes to the SMTP server; a job that finds it still `sending` (the worker stopped mid-send) marks it `SEND_UNCERTAIN` instead of sending again, and the buyer decides.
+- **The email:** subject `RFP-2026-0012: <title>`; a plain-text version next to the HTML; a Message-ID chosen and saved before sending; a `Reply-To` plus-address with a per-invitation token (`MAIL_REPLY_PLUS_ADDRESSING`, default on), for reply matching in P1.5.
+- **Retry failed:** sending again re-queues failed vendors only; vendors who already have the RFP are skipped.
+- **Safety:** the RFP cannot be edited while emails are queued or sending (409 `SENDING_IN_PROGRESS`); a job for an RFP that is no longer approved sends nothing. Queuing is recorded in `audit_logs` (`rfp.invitations_queued`). The `sent_vendors` / `email_message_id` lists are appended atomically, so concurrent sends cannot lose an entry.
+- **The API no longer needs SMTP:** the mail transport is created on first use, in the worker.
+- **Frontend:** the "Send to vendors" panel shows each vendor's status (queued, sending, sent, failed with the reason), checks again every 2 s while sending, offers only vendors who do not have the RFP yet, and has "Retry failed". Evaluators see the statuses read-only.
+- **Removed:** `POST /api/v1/send-email` (and `recordSendResults`).
+
 ### P1.3 — Intelligent RFP drafting
 - **Structured drafts:** a new prompt (`draft_rfp@v2`) returns sections, measurable requirements (category, mandatory, metric, comparator, target, unit), currency, budget, deadline and clarification questions. **Unknown values are null with a question; nothing is invented.** Code adds a question for every needed value the AI left out (`services/rfpContent.js`).
 - **Drafting runs in the background** (queue `rfp-drafts` in the worker process). `POST /api/v1/rfps` answers 202 at once; `ai_draft_status` shows pending, processing, ready or failed (migration `0006`).

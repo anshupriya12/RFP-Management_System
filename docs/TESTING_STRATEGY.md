@@ -16,7 +16,7 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
 
 ### Backend unit tests
 - Pure logic, plus modules whose I/O is mocked with `jest.mock`.
-- Gemini (`@google/genai`), the database models and `mailService` are always mocked. `mailService` opens an SMTP connection as soon as it is loaded, so any test that loads `src/app.js` must mock it.
+- Gemini (`@google/genai`), the database models and `mailService` are always mocked. Nothing opens an SMTP connection when it is loaded (the transport is created on the first send, in the worker), so tests that only load `src/app.js` need no mail mock.
 - API tests use supertest against the Express `app` without starting a server. `errorHandling.test.js` mocks the models and services and replaces `utils/logger.js` with a pino logger that writes to memory, so tests can assert what is (and is never) logged.
 - The logger is silent under Jest (`NODE_ENV=test`). Tests that check logging mock `utils/logger.js` instead of spying on `console`, which `src/` no longer uses.
 - `sourceRules.test.js` scans `src/` for rules that are easy to check mechanically: no `console.*`, no `error: err.message` in responses. `env.test.js` checks that TLS verification is never disabled.
@@ -44,7 +44,8 @@ CI (`.github/workflows/ci.yml`) runs all of these, plus `pnpm build`, on every p
   - the undo rules.
 
   A database CHECK or trigger cannot be declared on a model: add its name to `MIGRATION_ONLY_CONSTRAINTS` and test it directly.
-- `rfps.test.js` creates RFPs through the API (reference, title, `created_by`); `sendEmail.test.js` checks the per-vendor invitations a send writes.
+- `rfps.test.js` creates RFPs through the API (reference, title, `created_by`).
+- `invitations.test.js` (P1.4) covers sending with SMTP mocked: the API queues real BullMQ jobs, and the tests run the job function (`workers/sendInvitation.js`) directly. It covers the email itself (subject, text part, Reply-To token, Message-ID saved before sending, nothing from the request body), one vendor's failure not affecting another, permanent vs temporary SMTP errors, an interrupted send that must not be repeated (`SEND_UNCERTAIN`), duplicate jobs, an RFP that is no longer approved, retries of failed vendors only, the edit lock while sending, Redis being down, and eight jobs finishing at once (the legacy lists must contain all eight). `invitationEmail.test.js` (unit) covers the subject, token, Reply-To, Message-ID and SMTP error classification.
 - **AI:** tests never call Gemini.
   - `aiClient.test.js` mocks the SDK and covers the request shape, the `ai_calls` rows, retries with jittered backoff, no retry on 4xx, timeouts, the single repair attempt, settings, and that no text reaches logs or rows.
   - `aiPrompts.test.js` covers each prompt's schema and the delimiters.

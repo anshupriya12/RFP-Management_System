@@ -59,7 +59,7 @@ The database values in `Brfp/.env.example` already match `docker-compose.yml`; f
 
 - REDIS_URL=redis://127.0.0.1:6379
 
-Optional: `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `AI_RATE_LIMIT_PER_MINUTE` (see `Brfp/.env.example` and `docs/AI_PIPELINE.md`), `SMTP_SECURE` (defaults to true on port 465). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
+Optional: `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `AI_RATE_LIMIT_PER_MINUTE` (see `Brfp/.env.example` and `docs/AI_PIPELINE.md`), `SMTP_SECURE` (defaults to true on port 465), `MAIL_REPLY_PLUS_ADDRESSING` (default true) and `MAIL_SEND_PER_MINUTE` (default 20). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
 
 
 ### d. Create the database tables
@@ -97,10 +97,10 @@ The backend is one codebase with three processes. **All three must run** for the
 | Process | Command (in `Brfp/`) | What it does | Copies |
 |---|---|---|---|
 | API | `npm run dev` (or `npm start`) | HTTP API for the frontend | any number |
-| Worker | `npm run dev:worker` (or `npm run start:worker`) | Scores vendor replies from the queue | any number |
+| Worker | `npm run dev:worker` (or `npm run start:worker`) | Drafts RFPs, sends RFP emails to vendors, scores vendor replies | any number |
 | Mail ingestion | `npm run dev:mail` (or `npm run start:mail`) | Watches the mailbox, stores replies, queues them | **exactly one** |
 
-The `dev:*` commands restart on code changes (nodemon); the `start*` commands don't. Each process shuts down cleanly on Ctrl+C or SIGTERM: it stops taking new work, finishes what is running (requests, the current job, emails being saved), then closes its connections. Without the worker, replies are stored but never scored; without mail ingestion, replies are never collected.
+The `dev:*` commands restart on code changes (nodemon); the `start*` commands don't. Each process shuts down cleanly on Ctrl+C or SIGTERM: it stops taking new work, finishes what is running (requests, the current job, emails being saved), then closes its connections. Without the worker, RFPs are not drafted, emails to vendors stay "Queued", and replies are stored but never scored; without mail ingestion, replies are never collected.
 
 **How mail ingestion reads the mailbox.** It opens `INBOX` read-only and remembers the last message it processed (an IMAP UID, stored in the `mail_ingest_state` table), so it never changes read/unread flags and never misses mail: replies that arrive while it is stopped, or that someone has already opened, are picked up the next time it runs. On its first run it looks at mail from the day before the oldest RFP. Each email is stored at most once (by its Message-ID). A reply from an address the RFP was not sent to is stored with status `sender_mismatch` and is not scored; the Analysis page shows it as "Sender not invited".
 
@@ -149,7 +149,7 @@ Errors always look like this (internal details are only in the server log, finda
 
 `{ "success": false, "message": "vendor_ids must be positive integers", "code": "VALIDATION_ERROR", "requestId": "...", "errors": [{ "field": "vendor_ids.0", "message": "..." }] }`
 
-Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` / `NOT_READY` / `INVALID_STATUS` / `DRAFT_IN_PROGRESS` / `RFP_LOCKED` / `RFP_NOT_APPROVED` (409), `SESSION_EXPIRED` (410), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `EMAIL_SEND_FAILED` (502), `QUEUE_UNAVAILABLE` (503).
+Codes: `VALIDATION_ERROR` (400), `INVALID_JSON` (400), `UNKNOWN_VENDORS` (400), `CANNOT_CHANGE_SELF` (400), `UNAUTHENTICATED` / `INVALID_CREDENTIALS` (401), `FORBIDDEN` / `CSRF_CHECK_FAILED` (403), `NOT_FOUND` (404), `CONFLICT` / `NOT_READY` / `INVALID_STATUS` / `DRAFT_IN_PROGRESS` / `RFP_LOCKED` / `RFP_NOT_APPROVED` / `SENDING_IN_PROGRESS` (409), `SESSION_EXPIRED` (410), `PAYLOAD_TOO_LARGE` (413), `TOO_MANY_ATTEMPTS` (429), `INTERNAL_ERROR` (500), `QUEUE_UNAVAILABLE` (503).
 
 The endpoint list below predates the current code in places; it is rewritten in `docs/API_DOCUMENTATION.md`.
 
@@ -166,23 +166,14 @@ RFP APIs (P1.3). Buyers write; evaluators may read (admins always may).
 | POST `/rfps/:id/answers` `{ answers: [{ id, answer } or { id, dismissed: true }], redraft = true }` | Saves answers; with `redraft` the AI drafts again (**202**), keeping everything the buyer wrote. |
 | POST `/rfps/:id/redraft` | Drafts again (for example after `failed`). **202**. |
 | POST `/rfps/:id/approve` | `draft → approved`, recorded in `audit_logs`. 409 `NOT_READY` with the reasons in `errors`. |
+| POST `/rfps/:id/invitations` `{ vendor_ids }` | Sends the **approved** RFP to registered vendors (P1.4; 409 `RFP_NOT_APPROVED` otherwise). Queues one email per vendor and answers **202** `data: { queued, skipped }` at once; the worker sends them. Vendors whose earlier email failed are tried again; vendors who already have it (queued, sending, sent, replied) are `skipped` (200 if nothing was queued). `vendor_ids`: 1–50 positive integers; unknown ids → 400 `UNKNOWN_VENDORS`, nothing queued. 503 `QUEUE_UNAVAILABLE` if Redis is down. Recorded in `audit_logs`. |
+| GET `/rfps/:id/invitations` | Each vendor's status: `[{ id, vendor: { id, name, email }, status, error_code, sent_at }]`. Poll it while any is `queued` or `sending`. Buyers and evaluators. |
 
-Edits: 409 `DRAFT_IN_PROGRESS` while the AI drafts, 409 `RFP_LOCKED` once sent. Editing an approved RFP returns it to `draft` (audited).
+Edits: 409 `DRAFT_IN_PROGRESS` while the AI drafts, 409 `SENDING_IN_PROGRESS` while emails are queued or being sent, 409 `RFP_LOCKED` once sent. Editing an approved RFP returns it to `draft` (audited).
 
-(iii) Send RFP Email
+**The invitation email** is built from the database: subject `RFP-2026-0012: <title>`; HTML and plain-text versions with the reference, title, deadline, sections and requirements (never the budget); its own Message-ID; and, unless `MAIL_REPLY_PLUS_ADDRESSING=false`, a `Reply-To` of `<SMTP_USER local part>+rfp-<token>@<domain>`, which identifies the invitation if a mail client drops the reply headers. `error_code` on a failed invitation: `SMTP_REJECTED` (the server refused it: check the address), `SMTP_AUTH_FAILED`, `SMTP_ERROR` (unreachable after 3 attempts), `SEND_UNCERTAIN` (interrupted after handing it to the server: it may have arrived), `RFP_NOT_APPROVED`, `QUEUE_UNAVAILABLE`, `SEND_FAILED`.
 
-POST `/api/v1/send-email`
-
-Sends the stored, **approved** RFP to registered vendors (409 `RFP_NOT_APPROVED` otherwise). Recipients and content are loaded from the database; the request only names them. The email shows the reference, title, deadline, sections and requirements; never the budget.
-
-Request
-`{
-  "rfp_id": 7,
-  "vendor_ids": [2, 5]
-}`
-
-`vendor_ids`: 1–50 positive integers. Unknown ids return 400 and nothing is sent.
-Response: `{ "success": true, "message": "...", "data": { "sent_vendors": [...], "message_ids": [...], "failed": [...] } }`. If every send fails: 502 `EMAIL_SEND_FAILED`, with one entry per vendor in `errors`.
+(iii) Sending RFPs: see POST/GET `/rfps/:id/invitations` above (P1.4). `POST /send-email` was removed.
 
 (iv) Vendor APIs (a three-step chat, replaced by a form in P1.11)
 1. GET `/api/v1/start-chat-session` → `data: { conversation_id, step: 0 }` (valid for 10 minutes).

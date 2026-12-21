@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0006)
+## Tables (after migration 0007)
 
 ```mermaid
 erDiagram
@@ -41,15 +41,19 @@ erDiagram
 - `currency`, `budget_amount` (internal, never emailed), `submission_deadline`: from the AI only when the request states them; otherwise null with a question.
 - `approved_by`, `approved_at`: set by approval, cleared when an edit withdraws it.
 - `created_by`: the logged-in user; null for RFPs created before 0005.
-- `sent_vendors`, `email_message_id` (JSON lists): still written on every send, because reply matching reads them. Removed after P1.5 moves matching to `rfp_invitations`.
+- `sent_vendors`, `email_message_id` (JSON lists): still written for every email sent (and for one that may have been sent, `SEND_UNCERTAIN`), because reply matching reads them. The worker appends with one atomic `UPDATE` (`rfpService.recordLegacyRecipient`), so concurrent sends cannot overwrite each other. Removed after P1.5 moves matching to `rfp_invitations`.
 
 ### `rfp_invitations`
-- One row per (RFP, vendor) (unique index `rfp_invitations_rfp_id_vendor_id`), updated on a resend.
-- `status`: `queued → sent | failed`, `sent → responded` (set when a reply is stored).
-  - A failed resend does not undo an earlier send.
-  - A vendor who replied stays `responded`.
-- `outbound_message_id` (unique): the Message-ID of the latest email sent. `error_code` is a short code (`SMTP_ERROR`), never the server's text.
-- `reply_token` (unique): plus-address token, filled from P1.4.
+- One row per (RFP, vendor) (unique index `rfp_invitations_rfp_id_vendor_id`), created when the buyer sends (P1.4, `services/invitationService.js`) and updated by the worker (`workers/sendInvitation.js`).
+- `status`:
+  - `queued → sending → sent → responded` (`responded` is set when a reply is stored);
+  - `queued` again after a temporary SMTP error (with `error_code`), until the last attempt;
+  - `failed` after a permanent error, the last attempt, or an interrupted send;
+  - `failed → queued` when the buyer retries. Nothing else is re-queued.
+- `sending` (migration 0007) is written *before* the email goes to the SMTP server. A job that finds it still `sending` does not send again: the invitation becomes `failed` / `SEND_UNCERTAIN`.
+- While any invitation of an RFP is `queued` or `sending`, the RFP cannot be edited (409 `SENDING_IN_PROGRESS`).
+- `outbound_message_id` (unique): the Message-ID of the latest email, chosen by the worker before sending (`<rfp-2026-0012.<invitation id>.<random>@<sender domain>>`, stored without brackets, lowercase). Cleared when the server refuses the email. `error_code` is a short code (`SMTP_REJECTED`, `SMTP_ERROR`…), never the server's text.
+- `reply_token` (unique): 20 hex characters, set when the invitation is created and kept on retries. The email's Reply-To is `<local>+rfp-<token>@<domain>`; matching replies on it is P1.5.
 - **Migrated rows:** 0005 created one `sent` (or `responded`) invitation per address in `sent_vendors` that matches a vendor, ignoring case. These have no Message-ID, because the old list cannot be paired with vendors. Addresses that match no vendor stay only in `sent_vendors`; the migration logs how many.
 
 ## Migrations
@@ -60,6 +64,8 @@ erDiagram
 | `0003-reliable-mail-ingestion.js` | `email_replies.message_id` (unique), `mail_ingest_state`. |
 | `0004-users-and-sessions.js` | `users`, `session`. |
 | `0005-data-model-v2.js` | RFP columns, `rfp_requirements`, `evaluation_criteria`, `rfp_invitations` (+ backfill), `email_replies.invitation_id`, `ai_calls`, `audit_logs` (+ trigger). |
+| `0006-rfp-drafting.js` | `procurement_requests.ai_draft_status`. |
+| `0007-invitation-sending.js` | Adds `sending` to the invitation status. Undo rebuilds the enum type; refused while an invitation is `sending`. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;
