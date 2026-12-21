@@ -7,7 +7,13 @@ jest.mock('@google/genai', () => ({
   })),
 }));
 
+process.env.GEMINI_API_KEY = 'test-key';
+
 const { sequelize } = require('../../src/config/db');
+const AiCall = require('../../src/models/AiCall');
+const { timing } = require('../../src/ai/client');
+
+timing.sleep = async () => {}; // gateway retries without waiting
 const { createRfp } = require('../../src/services/rfpService');
 const EmailReply = require('../../src/models/EmailReply');
 const { processReplyJob, handleFailedJob } = require('../../src/workers/replyAnalysis');
@@ -69,17 +75,57 @@ test('a job for an already scored reply does not call the AI again', async () =>
   expect(mockGenerateContent).toHaveBeenCalledTimes(1);
 });
 
-test('invalid AI output ends as failed after the last attempt, never as a score', async () => {
+test('invalid AI output (also after the repair) fails the reply at once, never as a score', async () => {
   const reply = await createReply('a@vendor.example', 'Offer');
   mockGenerateContent.mockResolvedValue(aiAnswer(42, 'Out of range'));
 
   const job = { id: 'a', data: { reply_id: reply.id }, opts: { attempts: 3 } };
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const err = await processReplyJob(job).catch((e) => e);
-    expect(err).toBeInstanceOf(Error);
-    await handleFailedJob({ ...job, attemptsMade: attempt }, err);
-    await reply.reload();
-    expect(reply.ai_status).toBe(attempt < 3 ? 'processing' : 'failed');
-  }
+  const err = await processReplyJob(job).catch((e) => e);
+  expect(err.name).toBe('UnrecoverableError'); // BullMQ makes no further attempts
+  await handleFailedJob({ ...job, attemptsMade: 1 }, err);
+
+  await reply.reload();
+  expect(reply.ai_status).toBe('failed');
   expect(reply.ai_score).toBeNull();
+  expect(mockGenerateContent).toHaveBeenCalledTimes(2); // the answer and one repair
+});
+
+test('a temporary outage is left to BullMQ, which tries the job again later', async () => {
+  const reply = await createReply('a@vendor.example', 'Offer');
+  mockGenerateContent
+    .mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }))
+    .mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }))
+    .mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }));
+
+  const job = { id: 'a', data: { reply_id: reply.id }, opts: { attempts: 3 } };
+  const err = await processReplyJob(job).catch((e) => e);
+  expect(err).toMatchObject({ name: 'AiError', code: 'provider_error' });
+  await handleFailedJob({ ...job, attemptsMade: 1 }, err);
+  expect((await reply.reload()).ai_status).toBe('processing'); // not failed: attempts remain
+
+  mockGenerateContent.mockResolvedValueOnce(aiAnswer(6, 'Fine'));
+  await processReplyJob(job);
+  expect((await reply.reload()).ai_status).toBe('completed');
+});
+
+test('every AI call is recorded and linked to the reply, with the prompt version', async () => {
+  const reply = await createReply('a@vendor.example', 'Offer');
+  mockGenerateContent.mockResolvedValueOnce({ ...aiAnswer(8, 'Good'), usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 40 } });
+
+  await processReplyJob({ id: 'a', data: { reply_id: reply.id } });
+
+  const calls = await AiCall.findAll({ raw: true });
+  expect(calls).toEqual([
+    expect.objectContaining({
+      purpose: 'reply_score',
+      prompt_id: 'score_reply',
+      prompt_version: 'v1',
+      model: 'gemini-3-flash-preview',
+      status: 'ok',
+      input_tokens: 900,
+      output_tokens: 40,
+      entity_type: 'email_reply',
+      entity_id: reply.id,
+    }),
+  ]);
 });

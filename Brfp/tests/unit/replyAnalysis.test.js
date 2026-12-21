@@ -2,12 +2,13 @@
 
 jest.mock('../../src/models/EmailReply', () => ({ findByPk: jest.fn(), update: jest.fn() }));
 jest.mock('../../src/models/procurementRequest', () => ({ findByPk: jest.fn() }));
-jest.mock('../../src/services/aiAnalyzer', () => ({ analyzeWithAI: jest.fn() }));
+jest.mock('../../src/services/replyScoring', () => ({ scoreReplyWithAI: jest.fn() }));
 
 const { Op } = require('sequelize');
 const EmailReply = require('../../src/models/EmailReply');
 const ProcurementRequest = require('../../src/models/procurementRequest');
-const { analyzeWithAI } = require('../../src/services/aiAnalyzer');
+const { scoreReplyWithAI: analyzeWithAI } = require('../../src/services/replyScoring');
+const { AiError } = require('../../src/ai/errors');
 const { processReplyJob, handleFailedJob } = require('../../src/workers/replyAnalysis');
 
 function makeReply(fields) {
@@ -32,7 +33,7 @@ describe('processReplyJob', () => {
 
     expect(EmailReply.findByPk).toHaveBeenCalledWith(5);
     expect(ProcurementRequest.findByPk).toHaveBeenCalledWith(1);
-    expect(analyzeWithAI).toHaveBeenCalledWith('Reply five', { title: '50 laptops' }, 5);
+    expect(analyzeWithAI).toHaveBeenCalledWith(expect.objectContaining({ id: 5, body: 'Reply five' }), { title: '50 laptops' });
   });
 
   test('marks the reply as processing before calling the AI', async () => {
@@ -81,10 +82,21 @@ describe('processReplyJob', () => {
     expect(EmailReply.findByPk).not.toHaveBeenCalled();
   });
 
-  test('lets AI errors propagate so BullMQ retries the job', async () => {
+  test('a temporary AI failure propagates, so BullMQ tries the job again later', async () => {
     EmailReply.findByPk.mockResolvedValue(makeReply());
-    analyzeWithAI.mockRejectedValue(new Error('AI response is not valid JSON'));
-    await expect(processReplyJob(job({ reply_id: 5 }))).rejects.toThrow('not valid JSON');
+    analyzeWithAI.mockRejectedValue(new AiError('rate_limited', 'The AI service is rate limiting'));
+
+    const err = await processReplyJob(job({ reply_id: 5 })).catch((e) => e);
+    expect(err).toBeInstanceOf(AiError);
+  });
+
+  test('a permanent AI failure (invalid output) ends the job without more attempts', async () => {
+    EmailReply.findByPk.mockResolvedValue(makeReply());
+    analyzeWithAI.mockRejectedValue(new AiError('invalid_output', 'Output does not match the schema'));
+
+    const err = await processReplyJob(job({ reply_id: 5 })).catch((e) => e);
+    expect(err.name).toBe('UnrecoverableError');
+    expect(err.message).toBe('AI invalid_output');
   });
 });
 
@@ -99,6 +111,15 @@ describe('handleFailedJob', () => {
 
   test('marks the reply failed after the last attempt, unless it completed', async () => {
     await handleFailedJob(failed(3), new Error('boom'));
+    expect(EmailReply.update).toHaveBeenCalledWith(
+      { ai_status: 'failed' },
+      { where: { id: 5, ai_status: { [Op.ne]: 'completed' } } }
+    );
+  });
+
+  test('an UnrecoverableError marks the reply failed even with attempts left', async () => {
+    const { UnrecoverableError } = require('bullmq');
+    await handleFailedJob(failed(1), new UnrecoverableError('AI invalid_output'));
     expect(EmailReply.update).toHaveBeenCalledWith(
       { ai_status: 'failed' },
       { where: { id: 5, ai_status: { [Op.ne]: 'completed' } } }

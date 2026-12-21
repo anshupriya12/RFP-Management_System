@@ -22,3 +22,7 @@ test('no console logging: use utils/logger.js (structured, no bodies)', () => {
 test('no internal error messages in responses', () => {
   expect(offenders(/error:\s*(err|error|e)\.message/)).toEqual([]);
 });
+
+test('only the AI gateway talks to Gemini (src/ai/client.js)', () => {
+  expect(offenders(/@google\/genai/)).toEqual(['src/ai/client.js'.replace(/\//g, path.sep)]);
+});

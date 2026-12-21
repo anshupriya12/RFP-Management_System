@@ -4,9 +4,9 @@ const { createRfp, recordSendResults } = require('../services/rfpService');
 const Vendor = require('../models/vendorModel');
 const sendMail = require('../services/mailService');
 const { buildRfpEmailTemplate } = require('../utils/emailTemplates');
-const { generateProcurementJSON } = require('../services/geminiService');
+const { generate, linkCalls, AiError } = require('../ai/client');
+const { draftRfp } = require('../ai/prompts');
 const AppError = require('../utils/AppError');
-const logger = require('../utils/logger').child({ module: 'procurement' });
 
 
 const addTemplateItems = async (req, res) => {
@@ -32,59 +32,20 @@ const requestForProposal = async (req, res) => {
   });
 
   const selectedFields = template?.fields || {};
+  const fields = Object.keys(selectedFields).filter((k) => selectedFields[k] === true);
 
-  let fieldInstructions = '';
-
-  if (Object.keys(selectedFields).length) {
-    const activeFields = Object.keys(selectedFields).filter((k) => selectedFields[k] === true);
-
-    if (activeFields.length) {
-      fieldInstructions = activeFields
-        .map(
-          (f) =>
-            `"${f}": string (If not clearly mentioned by user, write reasonable data from your side)`
-        )
-        .join(',\n');
-    }
-  }
-
-  let prompt = `
-You are a Procurement Specialist AI.
-
-Generate a structured procurement request in JSON format.
-`;
-
-  if (fieldInstructions) {
-    prompt += `
-Include ONLY these fields:
-${fieldInstructions}
-`;
-  }
-
-  prompt += `
-User request:
-"${request}"
-
-Return ONLY valid JSON.
-`;
-
-  let aiText;
+  let draft;
   try {
-    aiText = await generateProcurementJSON(prompt);
+    draft = await generate({ prompt: draftRfp, input: { request, fields } });
   } catch (err) {
-    throw new AppError(502, 'AI_ERROR', 'The AI service could not generate the RFP. Please try again.', {
-      cause: err,
-    });
+    if (!(err instanceof AiError)) throw err;
+    const message =
+      err.code === 'invalid_output'
+        ? 'The AI returned an invalid RFP. Please try again.'
+        : 'The AI service could not generate the RFP. Please try again.';
+    throw new AppError(502, 'AI_ERROR', message, { cause: err });
   }
-
-  let parsedJSON;
-  try {
-    parsedJSON = JSON.parse(aiText);
-  } catch (err) {
-    // Log only the size of the output: it may echo the buyer's request.
-    logger.warn({ aiTextLength: aiText.length }, 'AI returned invalid JSON for an RFP');
-    throw new AppError(502, 'AI_ERROR', 'The AI returned an invalid RFP. Please try again.', { cause: err });
-  }
+  const parsedJSON = draft.data;
 
   const record = await createRfp({
     userPrompt: request,
@@ -92,6 +53,8 @@ Return ONLY valid JSON.
     sections: parsedJSON,
     createdBy: req.user.id,
   });
+  // The call ran before the RFP existed: link its ai_calls rows (prompt version, model) now.
+  await linkCalls(draft.callIds, { type: 'procurement_request', id: record.id });
 
   return res.status(200).json({
     success: true,

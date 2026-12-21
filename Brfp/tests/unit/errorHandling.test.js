@@ -11,7 +11,13 @@ jest.mock('../../src/utils/logger', () => {
   return logger;
 });
 jest.mock('../../src/services/mailService', () => jest.fn());
-jest.mock('../../src/services/geminiService', () => ({ generateProcurementJSON: jest.fn() }));
+// The real AI gateway and prompts run; only the Gemini SDK and the ai_calls table are mocked.
+const mockGenerateContent = jest.fn();
+jest.mock('@google/genai', () => ({
+  GoogleGenAI: jest.fn().mockImplementation(() => ({ models: { generateContent: mockGenerateContent } })),
+}));
+jest.mock('../../src/models/AiCall', () => ({ create: jest.fn(async () => ({ id: 1 })), update: jest.fn() }));
+process.env.GEMINI_API_KEY = 'test-key';
 jest.mock('../../src/models/vendorModel', () => ({ findAll: jest.fn(), findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/models/templateModal', () => ({ findOne: jest.fn(), create: jest.fn() }));
@@ -30,7 +36,9 @@ const logger = require('../../src/utils/logger');
 const Vendor = require('../../src/models/vendorModel');
 const Template = require('../../src/models/templateModal');
 const ProcurementRequest = require('../../src/models/procurementRequest');
-const { generateProcurementJSON } = require('../../src/services/geminiService');
+const { timing } = require('../../src/ai/client');
+timing.sleep = async () => {}; // retries without waiting
+const aiAnswers = (...texts) => texts.forEach((text) => mockGenerateContent.mockResolvedValueOnce({ text }));
 const { createRfp } = require('../../src/services/rfpService');
 
 const SECRET = 'SECRET-VENDOR-TEXT-7f3a';
@@ -128,10 +136,11 @@ describe('validation on every route that takes input', () => {
 describe('AI failures while drafting an RFP', () => {
   beforeEach(() => {
     Template.findOne.mockResolvedValue(null);
+    mockGenerateContent.mockReset();
   });
 
   test('a generated RFP is stored as a draft by the logged-in user and returned as data: { id, reference, rfp }', async () => {
-    generateProcurementJSON.mockResolvedValue('{"project_objective":"Buy 50 laptops"}');
+    aiAnswers('{"project_objective":"Buy 50 laptops"}');
     createRfp.mockResolvedValue({ id: 42, reference: 'RFP-2026-0042' });
 
     const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
@@ -151,7 +160,7 @@ describe('AI failures while drafting an RFP', () => {
   });
 
   test('a Gemini error returns 502 AI_ERROR without the provider message', async () => {
-    generateProcurementJSON.mockRejectedValue(new Error('API key not valid: AIza-internal-detail'));
+    mockGenerateContent.mockRejectedValue(Object.assign(new Error('API key not valid: AIza-internal-detail'), { status: 400 }));
 
     const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
 
@@ -159,10 +168,11 @@ describe('AI failures while drafting an RFP', () => {
     expect(res.body).toMatchObject({ success: false, code: 'AI_ERROR' });
     expect(JSON.stringify(res.body)).not.toContain('AIza-internal-detail');
     expect(logText()).toContain('AIza-internal-detail');
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1); // a 400 is not retried
   });
 
   test('invalid AI JSON returns 502 and the AI text is not logged', async () => {
-    generateProcurementJSON.mockResolvedValue(`Sure! Here is your RFP: ${SECRET}`);
+    aiAnswers(`Sure! Here is your RFP: ${SECRET}`, `Still not JSON: ${SECRET}`); // the answer and the one repair
 
     const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
 
@@ -170,6 +180,7 @@ describe('AI failures while drafting an RFP', () => {
     expect(res.body).toMatchObject({ code: 'AI_ERROR', message: 'The AI returned an invalid RFP. Please try again.' });
     expect(logText()).not.toContain(SECRET);
     expect(createRfp).not.toHaveBeenCalled();
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
   });
 });
 

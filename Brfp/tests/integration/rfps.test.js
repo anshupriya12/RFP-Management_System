@@ -1,18 +1,22 @@
 // Creating RFPs (POST /request-proposal) against the real database. Gemini and SMTP are mocked.
 jest.mock('../../src/services/mailService', () => jest.fn());
-jest.mock('../../src/services/geminiService', () => ({ generateProcurementJSON: jest.fn() }));
+const mockGenerateContent = jest.fn();
+jest.mock('@google/genai', () => ({
+  GoogleGenAI: jest.fn().mockImplementation(() => ({ models: { generateContent: mockGenerateContent } })),
+}));
+process.env.GEMINI_API_KEY = 'test-key';
 
 const app = require('../../src/app');
 const { sequelize } = require('../../src/config/db');
 const { closeSessionStore } = require('../../src/config/session');
 const ProcurementRequest = require('../../src/models/procurementRequest');
-const { generateProcurementJSON } = require('../../src/services/geminiService');
+const AiCall = require('../../src/models/AiCall');
 const { createRfp, formatReference, titleFrom } = require('../../src/services/rfpService');
 const { loginAs } = require('../support/integrationAuth');
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
-  generateProcurementJSON.mockResolvedValue('{"project_objective":"Buy 50 laptops","deliverables":["50 laptops"]}');
+  mockGenerateContent.mockReset().mockResolvedValue({ text: '{"project_objective":"Buy 50 laptops","deliverables":["50 laptops"]}' });
 });
 
 afterAll(async () => {
@@ -43,6 +47,23 @@ test('a generated RFP is stored as a draft with a reference, a title and its cre
     sections: { project_objective: 'Buy 50 laptops', deliverables: ['50 laptops'] },
     open_questions: [],
   });
+
+  // The drafting call ran before the RFP existed; its ai_calls row is linked afterwards.
+  expect(await AiCall.findAll({ raw: true })).toEqual([
+    expect.objectContaining({ prompt_id: 'draft_rfp', prompt_version: 'v1', status: 'ok', entity_type: 'procurement_request', entity_id: 1 }),
+  ]);
+});
+
+test('an AI failure stores no RFP and answers 502', async () => {
+  const buyer = await loginAs(app, 'buyer');
+  mockGenerateContent.mockReset().mockResolvedValue({ text: 'not json' });
+
+  const res = await buyer.post('/api/v1/request-proposal').send({ request: '50 laptops' });
+
+  expect(res.status).toBe(502);
+  expect(res.body.code).toBe('AI_ERROR');
+  expect(await ProcurementRequest.count()).toBe(0);
+  expect((await AiCall.findAll({ raw: true })).map((c) => c.status)).toEqual(['invalid_output', 'invalid_output']);
 });
 
 test('references follow the ids and stay unique', async () => {
