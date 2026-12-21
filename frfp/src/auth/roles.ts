@@ -13,6 +13,8 @@ export const PAGE_ROLES: Record<string, Role[]> = {
   '/': ['buyer'],
   '/create-request': ['buyer'],
   '/analysis': ['buyer', 'evaluator'],
+  // Not a start page (it needs an RFP id), so it comes last: homeFor() picks the first match.
+  '/rfps': ['buyer', 'evaluator'], // the editor; evaluators see it read-only
 };
 
 export function canOpen(user: User, path: string): boolean {

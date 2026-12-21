@@ -5,7 +5,7 @@ import { canOpen, homeFor } from '../../auth/roles';
 
 const ALL_ITEMS = [
   { item: 'Add Vendor', path: '/' },
-  { item: 'Create Request', path: '/create-request' },
+  { item: 'RFPs', path: '/create-request' },
   { item: 'Analysis', path: '/analysis' },
 ];
 

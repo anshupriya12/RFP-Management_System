@@ -9,6 +9,8 @@ const Login = lazy(() => import('../pages/Login'));
 // const Dashboard = lazy(() => import('../pages/Dashboard'));
 const Vendors = lazy(() => import('../pages/Vendor'));
 const CreateRequest = lazy(() => import('../pages/CreateRequest'));
+const RfpEditor = lazy(() => import('../pages/RfpEditor'));
+const RfpPrint = lazy(() => import('../pages/RfpPrint'));
 const Analysis = lazy(() => import('../pages/Analysis'));
 const DetailAnalysis = lazy(() => import('../pages/DetailAnalysis'));
 
@@ -38,6 +40,22 @@ export const routes = [
         element: (
           <RequirePage path="/create-request">
             <CreateRequest />
+          </RequirePage>
+        ),
+      },
+      {
+        path: 'rfps/:id',
+        element: (
+          <RequirePage path="/rfps">
+            <RfpEditor />
+          </RequirePage>
+        ),
+      },
+      {
+        path: 'rfps/:id/print',
+        element: (
+          <RequirePage path="/rfps">
+            <RfpPrint />
           </RequirePage>
         ),
       },
