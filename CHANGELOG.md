@@ -4,6 +4,17 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.5 — Inbound pipeline: proposals and attachments
+- **Replies are matched to the exact invitation** (`services/ingest/matchInvitation.js`): by their reply headers (the invitation's Message-ID), then by the `+rfp-<token>` address they were sent to (works without reply headers and after a re-send), and through the old lists only for RFPs sent before P1.4. The send worker no longer writes `sent_vendors` / `email_message_id`.
+- **Sender check:** the invited address or a colleague at the same company domain is accepted; on public mail domains (gmail.com…) only the exact address. Anyone else is kept as `sender_mismatch`, without a proposal, and not scored.
+- **Proposals and documents** (migration `0008`): one proposal per RFP and vendor, and one document per email body and attachment. Existing replies were backfilled.
+- **Attachments are checked by their content**, not their name (`services/ingest/fileType.js`, our own sniffer: magic bytes, and the ZIP index for DOCX/XLSX without decompressing). PDF, DOCX, XLSX, CSV, PNG and JPEG up to `MAIL_MAX_ATTACHMENT_MB` (20) are stored, at most `MAIL_MAX_ATTACHMENTS` (20) per email. Programs, old `.doc`/`.xls`, files with macros, archives, misnamed, empty or oversized files are recorded as rejected with the reason; their bytes are not kept. Inline signature images are skipped.
+- **The original email is kept** (`.eml`), and files are stored under their SHA-256 in `STORAGE_DIR` (`services/storage.js`; temporary file then rename; a Docker volume `storage-data`). Vendor file names are never used as paths.
+- **Unrelated mail is not stored.** An email that is clearly about an RFP (sent to a `+rfp-` address, or with an RFP reference in the subject) but matches no invitation is kept as `unmatched`.
+- **IMAP library:** `imap` (unmaintained) replaced by `imapflow`; the mailbox is still opened read-only with a UID cursor. A late event from an old connection no longer triggers a reconnect.
+- **API:** `GET /rfps/:id/proposals` and `GET /documents/:id/download` (always a download, `nosniff`, not cached), for buyers and evaluators.
+- **Frontend:** a "Proposals received" panel on sent RFPs: each vendor's documents, download links, and why a file was not kept.
+
 ### P1.4 — Invitations through a queue
 - **Sending no longer happens inside the HTTP request.** `POST /api/v1/rfps/:id/invitations` records one invitation per vendor and answers 202 at once; the worker sends one email per job (queue `rfp-invitations`, `workers/sendInvitation.js`), at most `MAIL_SEND_PER_MINUTE` (default 20) a minute.
 - **Each vendor succeeds or fails on its own.** Temporary SMTP errors (connection, timeouts, 4xx) are retried 3 times with backoff; permanent ones (5xx, bad login) fail at once. Every invitation ends `sent` or `failed` with a code the editor explains.

@@ -59,7 +59,7 @@ The database values in `Brfp/.env.example` already match `docker-compose.yml`; f
 
 - REDIS_URL=redis://127.0.0.1:6379
 
-Optional: `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `AI_RATE_LIMIT_PER_MINUTE` (see `Brfp/.env.example` and `docs/AI_PIPELINE.md`), `SMTP_SECURE` (defaults to true on port 465), `MAIL_REPLY_PLUS_ADDRESSING` (default true) and `MAIL_SEND_PER_MINUTE` (default 20). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
+Optional: `GEMINI_MODEL`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `AI_RATE_LIMIT_PER_MINUTE` (see `Brfp/.env.example` and `docs/AI_PIPELINE.md`), `SMTP_SECURE` (defaults to true on port 465), `MAIL_REPLY_PLUS_ADDRESSING` (default true), `MAIL_SEND_PER_MINUTE` (default 20), `MAIL_MAX_ATTACHMENT_MB` and `MAIL_MAX_ATTACHMENTS` (default 20 each) and `STORAGE_DIR` (where received emails and attachments are kept; default `Brfp/storage`, which git ignores). TLS certificates are always verified; if your network inspects TLS, set `NODE_EXTRA_CA_CERTS` in the shell instead of disabling checks.
 
 
 ### d. Create the database tables
@@ -102,7 +102,9 @@ The backend is one codebase with three processes. **All three must run** for the
 
 The `dev:*` commands restart on code changes (nodemon); the `start*` commands don't. Each process shuts down cleanly on Ctrl+C or SIGTERM: it stops taking new work, finishes what is running (requests, the current job, emails being saved), then closes its connections. Without the worker, RFPs are not drafted, emails to vendors stay "Queued", and replies are stored but never scored; without mail ingestion, replies are never collected.
 
-**How mail ingestion reads the mailbox.** It opens `INBOX` read-only and remembers the last message it processed (an IMAP UID, stored in the `mail_ingest_state` table), so it never changes read/unread flags and never misses mail: replies that arrive while it is stopped, or that someone has already opened, are picked up the next time it runs. On its first run it looks at mail from the day before the oldest RFP. Each email is stored at most once (by its Message-ID). A reply from an address the RFP was not sent to is stored with status `sender_mismatch` and is not scored; the Analysis page shows it as "Sender not invited".
+**How mail ingestion reads the mailbox.** It opens `INBOX` read-only and remembers the last message it processed (an IMAP UID, stored in the `mail_ingest_state` table), so it never changes read/unread flags and never misses mail: replies that arrive while it is stopped, or that someone has already opened, are picked up the next time it runs. On its first run it looks at mail from the day before the oldest RFP. Each email is stored at most once (by its Message-ID).
+
+**How a reply becomes a proposal (P1.5).** Each email is matched to the invitation it answers: first by its reply headers (the Message-ID of the RFP email), then by the `+rfp-<token>` address it was sent to (so it also works when a mail client drops the headers, or the vendor writes a new email), and for RFPs sent before P1.4 by the old lists. The sender must be the invited vendor's address or a colleague at the same company domain (on public domains such as gmail.com only the exact address counts). A matched reply is filed under one **proposal** per RFP and vendor: its text and every attachment become **documents**, and the original `.eml` is kept. Attachments are checked by their content, not their name: PDF, DOCX, XLSX, CSV, PNG and JPEG up to 20 MB are stored; others (programs, old `.doc`/`.xls`, files with macros, archives, a file whose name lies about its type, too large, empty, more than 20 per email) are listed as rejected with the reason, and their bytes are not kept. A reply from anyone else is kept as `sender_mismatch` and not scored; an email that is clearly about an RFP (sent to a `+rfp-` address, or with a reference like `RFP-2026-0012` in the subject) but matches no invitation is kept as `unmatched`. All other mail in the mailbox is ignored and not stored. Files are stored under their SHA-256 in `STORAGE_DIR`.
 
 ### g. How to Run Everything Locally
 1. Start PostgreSQL and Redis: `docker compose up -d` (repository root)
@@ -114,7 +116,7 @@ Frontend: http://localhost:5173
 Backend: http://localhost:3000
 
 **Or run the backend in Docker** (instead of step 2 and 3; needs `Brfp/.env`):
-`docker compose --profile app up -d --build` builds one image and starts `migrate` (runs once), `api`, `worker` and `mail-ingest`. Stop with `docker compose --profile app down`. Don't run the npm processes at the same time.
+`docker compose --profile app up -d --build` builds one image and starts `migrate` (runs once), `api`, `worker` and `mail-ingest`; received emails and attachments are kept in the `storage-data` volume, shared by the three. Stop with `docker compose --profile app down`. Don't run the npm processes at the same time.
 
 ### h. Run the tests
 Backend unit tests (no Docker needed)
@@ -135,7 +137,7 @@ See `docs/TESTING_STRATEGY.md` for how the tests are organised.
 
 ## 2. Tech Stack
 Frontend: React, TypeScript, Vite, Tailwind CSS, Axios
-Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, IMAP + Mailparser
+Backend: Node.js, Express.js, Sequelize ORM, PostgreSQL, Redis, Nodemailer, ImapFlow + Mailparser
 
 ## 3. API Documentation
 
@@ -168,6 +170,8 @@ RFP APIs (P1.3). Buyers write; evaluators may read (admins always may).
 | POST `/rfps/:id/approve` | `draft → approved`, recorded in `audit_logs`. 409 `NOT_READY` with the reasons in `errors`. |
 | POST `/rfps/:id/invitations` `{ vendor_ids }` | Sends the **approved** RFP to registered vendors (P1.4; 409 `RFP_NOT_APPROVED` otherwise). Queues one email per vendor and answers **202** `data: { queued, skipped }` at once; the worker sends them. Vendors whose earlier email failed are tried again; vendors who already have it (queued, sending, sent, replied) are `skipped` (200 if nothing was queued). `vendor_ids`: 1–50 positive integers; unknown ids → 400 `UNKNOWN_VENDORS`, nothing queued. 503 `QUEUE_UNAVAILABLE` if Redis is down. Recorded in `audit_logs`. |
 | GET `/rfps/:id/invitations` | Each vendor's status: `[{ id, vendor: { id, name, email }, status, error_code, sent_at }]`. Poll it while any is `queued` or `sending`. Buyers and evaluators. |
+| GET `/rfps/:id/proposals` | Proposals received by email (P1.5): `[{ id, status, vendor: { id, name, email }, last_received_at, documents: [{ id, source, filename, mime_type, size_bytes, status, reject_reason, received_at, downloadable }] }]`. `source` is `email_body` or `attachment`; rejected attachments carry `reject_reason` (`type_not_allowed`, `type_mismatch`, `macros_not_allowed`, `too_large`, `empty`, `too_many_files`). Never includes email text or storage details. Buyers and evaluators. |
+| GET `/documents/:id/download` | The stored file, always as a download (`Content-Disposition: attachment`, `nosniff`, not cached). 404 for rejected attachments and email text, which have no file. Buyers and evaluators. |
 
 Edits: 409 `DRAFT_IN_PROGRESS` while the AI drafts, 409 `SENDING_IN_PROGRESS` while emails are queued or being sent, 409 `RFP_LOCKED` once sent. Editing an approved RFP returns it to `draft` (audited).
 

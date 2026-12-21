@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0007)
+## Tables (after migration 0008)
 
 ```mermaid
 erDiagram
@@ -13,6 +13,10 @@ erDiagram
     VENDORS ||--o{ RFP_INVITATIONS : receives
     PROCUREMENT_REQUESTS ||--o{ EMAIL_REPLIES : receives
     RFP_INVITATIONS ||--o{ EMAIL_REPLIES : "answered by"
+    PROCUREMENT_REQUESTS ||--o{ PROPOSALS : receives
+    VENDORS ||--o{ PROPOSALS : submits
+    PROPOSALS ||--o{ DOCUMENTS : contains
+    EMAIL_REPLIES ||--o{ DOCUMENTS : "body + attachments"
     USERS ||--o{ AUDIT_LOGS : performs
 ```
 
@@ -25,7 +29,9 @@ erDiagram
 | `evaluation_criteria` | Weighted criteria per RFP (`key`, `weight`, `method`, `params`) | One row per RFP and key. `weight` is 0–100 (CHECK `evaluation_criteria_weight_range`); the sum of 100 is checked before approval (P1.3). New RFPs get the five defaults: technical 35, price 30, delivery 15, warranty 10, payment_terms 10. |
 | `rfp_invitations` | One RFP sent to one vendor | See below. |
 | `vendors` | Registered vendors | `vendor_email` is unique. A vendor with invitations cannot be deleted. |
-| `email_replies` | Vendor replies from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for uninvited senders and for addresses with no vendor record). |
+| `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
+| `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
+| `documents` | The parts of a received email: its body and each attachment | See below. |
 | `mail_ingest_state` | IMAP UID cursor per mailbox | |
 | `ai_calls` | One row per LLM call: purpose, prompt id and version, model, tokens, latency, status, the record it was for | Written by the AI gateway (P1.2). Never holds prompt or output text. |
 | `audit_logs` | Who did what to which record (`before`/`after` JSON, reason) | **Append-only**: trigger `audit_logs_append_only` rejects UPDATE and DELETE for every database user. TRUNCATE is allowed, for test resets. |
@@ -41,7 +47,7 @@ erDiagram
 - `currency`, `budget_amount` (internal, never emailed), `submission_deadline`: from the AI only when the request states them; otherwise null with a question.
 - `approved_by`, `approved_at`: set by approval, cleared when an edit withdraws it.
 - `created_by`: the logged-in user; null for RFPs created before 0005.
-- `sent_vendors`, `email_message_id` (JSON lists): still written for every email sent (and for one that may have been sent, `SEND_UNCERTAIN`), because reply matching reads them. The worker appends with one atomic `UPDATE` (`rfpService.recordLegacyRecipient`), so concurrent sends cannot overwrite each other. Removed after P1.5 moves matching to `rfp_invitations`.
+- `sent_vendors`, `email_message_id` (JSON lists): written by sends before P1.5 and no longer since; reply matching reads them only for RFPs sent before invitations had Message-IDs (`services/ingest/matchInvitation.js`). Dropping them needs your confirmation.
 
 ### `rfp_invitations`
 - One row per (RFP, vendor) (unique index `rfp_invitations_rfp_id_vendor_id`), created when the buyer sends (P1.4, `services/invitationService.js`) and updated by the worker (`workers/sendInvitation.js`).
@@ -53,8 +59,20 @@ erDiagram
 - `sending` (migration 0007) is written *before* the email goes to the SMTP server. A job that finds it still `sending` does not send again: the invitation becomes `failed` / `SEND_UNCERTAIN`.
 - While any invitation of an RFP is `queued` or `sending`, the RFP cannot be edited (409 `SENDING_IN_PROGRESS`).
 - `outbound_message_id` (unique): the Message-ID of the latest email, chosen by the worker before sending (`<rfp-2026-0012.<invitation id>.<random>@<sender domain>>`, stored without brackets, lowercase). Cleared when the server refuses the email. `error_code` is a short code (`SMTP_REJECTED`, `SMTP_ERROR`…), never the server's text.
-- `reply_token` (unique): 20 hex characters, set when the invitation is created and kept on retries. The email's Reply-To is `<local>+rfp-<token>@<domain>`; matching replies on it is P1.5.
+- `reply_token` (unique): 20 hex characters, set when the invitation is created and kept on retries. The email's Reply-To is `<local>+rfp-<token>@<domain>`; a reply sent to that address is matched to this invitation even without reply headers (P1.5), and also after a retried send replaced `outbound_message_id`.
 - **Migrated rows:** 0005 created one `sent` (or `responded`) invitation per address in `sent_vendors` that matches a vendor, ignoring case. These have no Message-ID, because the old list cannot be paired with vendors. Addresses that match no vendor stay only in `sent_vendors`; the migration logs how many.
+
+### `proposals`
+- One row per (RFP, vendor) (unique index `proposals_rfp_id_vendor_id`), created or reused by mail ingestion for every matched reply (`services/ingest/ingestEmail.js`, an `INSERT … ON CONFLICT`). A revised quote adds documents to the same proposal.
+- `status`: `received | processing | needs_review | verified | failed`. P1.5 sets only `received`, also again when a new email arrives (there is something new to review); later steps use the rest.
+- `invitation_id` (SET NULL), `reviewed_by` / `reviewed_at` (for the review in P1.8).
+- Replies from unexpected senders and unmatched emails get no proposal.
+
+### `documents`
+- One row per part of a kept email: `source = email_body` (its text is `email_replies.body`; no file) or `attachment` (`upload` is reserved for later). `email_reply_id` links to the email, `proposal_id` to the proposal (null for `sender_mismatch` and `unmatched` emails). Deleted with either.
+- `status`: `stored` (the file is in storage under `storage_key`) or `rejected` with `reject_reason` (`type_not_allowed`, `type_mismatch`, `macros_not_allowed`, `too_large`, `empty`, `too_many_files`); a rejected file's bytes are not kept.
+- `filename` and `declared_mime_type` are what the email said; `mime_type` is what the content was found to be (`services/ingest/fileType.js`). `size_bytes` and `sha256` describe the content (also for rejected files).
+- `storage_key`: `files/<2 hex>/<sha256>` relative to `STORAGE_DIR` (`services/storage.js`); the same file sent twice is stored once. Raw emails are `raw/<2 hex>/<sha256>.eml`.
 
 ## Migrations
 | File | What it does |
@@ -66,6 +84,7 @@ erDiagram
 | `0005-data-model-v2.js` | RFP columns, `rfp_requirements`, `evaluation_criteria`, `rfp_invitations` (+ backfill), `email_replies.invitation_id`, `ai_calls`, `audit_logs` (+ trigger). |
 | `0006-rfp-drafting.js` | `procurement_requests.ai_draft_status`. |
 | `0007-invitation-sending.js` | Adds `sending` to the invitation status. Undo rebuilds the enum type; refused while an invitation is `sending`. |
+| `0008-proposals-documents.js` | `proposals`, `documents`, `email_replies.match_status` and `raw_storage_key`. Backfill: `sender_mismatch` from `ai_status`; one proposal per invitation with a matched reply; one `email_body` document per stored reply. Undo is refused while attachments, unmatched or raw emails, or reviewed proposals exist. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;
