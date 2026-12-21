@@ -4,6 +4,15 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### Dependency security update
+- Backend: `npm audit fix` (lockfile only, all within existing version ranges). Production issues 25 → 7; all 3 critical (including `cross-spawn`) and the `body-parser` denial-of-service fixed.
+- Frontend: `pnpm update` within existing major versions (no major bumps; the Node 20 test pins are unchanged). `pnpm audit`: 118 → 0.
+- Remaining backend issues need major-version changes and are not reachable from this app's code:
+  - `nodemailer` 7 (high): the advisories need a custom `name`, `envelope.size` or the JSON transport; the app uses none. Upgrade to 10 planned with the invitation queue (P1.4), with a real SMTP check.
+  - `imap` → `utf7` → `semver` 5 (high): `semver` only compares `process.version`. `imap` is unmaintained and is replaced by `imapflow` in P1.5.
+  - `bullmq` → `semver` (moderate/high): only compares the version string of our own Redis server.
+  - `sequelize` 6 → `uuid` 8 (moderate): the flaw is in `v3`/`v5`/`v6` with a buffer argument; Sequelize calls only `v1()`/`v4()`. npm's suggested fix is a downgrade to Sequelize 3, so it is not applied.
+
 ### P0.4 — Security quick wins
 - **Open email relay closed:** `POST /api/v1/send-email` now takes `{ rfp_id, vendor_ids }` and loads recipients and content from the database. Client-supplied `rfp` and `vendors` are ignored. `vendor_ids` must be 1–50 positive integers; unknown ids return 400 and nothing is sent. **Breaking API change**; the frontend is updated in the same release.
 - A failed send no longer loses the others: Message-IDs of the emails that went out are saved, and the response lists `failed` vendors (502 if none were sent). The UI shows the server's message and no longer claims success on error.
