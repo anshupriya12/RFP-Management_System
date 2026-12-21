@@ -83,6 +83,31 @@ export interface Invitation {
 export const isSending = (i: Pick<Invitation, 'status'>) =>
   i.status === 'queued' || i.status === 'sending';
 
+// A vendor's proposal and the documents received for it (Brfp/src/services/proposalService.js).
+export interface ProposalDocument {
+  id: number;
+  source: 'email_body' | 'attachment' | 'upload';
+  filename: string | null;
+  mime_type: string | null;
+  size_bytes: number;
+  status: 'stored' | 'rejected';
+  reject_reason: string | null;
+  received_at: string;
+  downloadable: boolean;
+}
+
+export interface Proposal {
+  id: number;
+  status: 'received' | 'processing' | 'needs_review' | 'verified' | 'failed';
+  vendor: { id: number; name: string; email: string } | null;
+  last_received_at: string | null;
+  documents: ProposalDocument[];
+}
+
+// A plain link: the browser sends the session cookie and saves the file itself.
+export const documentDownloadUrl = (documentId: number) =>
+  `${import.meta.env.VITE_BASE_URL ?? ''}/api/v1/documents/${documentId}/download`;
+
 export const CATEGORIES: Category[] = [
   'technical',
   'commercial',
@@ -129,6 +154,7 @@ export const rfpApi = {
   redraft: (id: number) => data<Rfp>(axiosInstance.post(`${base(id)}/redraft`, {})),
   approve: (id: number) => data<Rfp>(axiosInstance.post(`${base(id)}/approve`, {})),
   invitations: (id: number) => data<Invitation[]>(axiosInstance.get(`${base(id)}/invitations`)),
+  proposals: (id: number) => data<Proposal[]>(axiosInstance.get(`${base(id)}/proposals`)),
   // Only ids are sent: the server builds each email from the stored RFP and vendor records.
   sendInvitations: (id: number, vendorIds: number[]) =>
     axiosInstance.post(`${base(id)}/invitations`, { vendor_ids: vendorIds }).then((r) => ({

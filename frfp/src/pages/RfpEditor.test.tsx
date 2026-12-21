@@ -202,6 +202,21 @@ test('the sending panel appears only once the RFP is approved', async () => {
 
   expect(await screen.findByRole('heading', { name: 'Send to vendors' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Approve RFP' })).not.toBeInTheDocument();
+  // No proposals can have arrived before the RFP is sent.
+  expect(screen.queryByRole('heading', { name: 'Proposals received' })).not.toBeInTheDocument();
+});
+
+test('received proposals are shown once the RFP has been sent', async () => {
+  vi.mocked(axiosInstance.get).mockImplementation(async (url: string) => {
+    if (url === '/api/v1/get-all-vendors') return { data: { data: [] } };
+    if (url === '/api/v1/rfps/7/invitations') return { data: { data: [] } };
+    if (url === '/api/v1/rfps/7/proposals') return { data: { data: [] } };
+    return reply(rfp({ status: 'sent', approval_problems: [], open_questions: [] }));
+  });
+  renderEditor();
+
+  expect(await screen.findByRole('heading', { name: 'Proposals received' })).toBeInTheDocument();
+  expect(await screen.findByText(/No proposals yet/)).toBeInTheDocument();
 });
 
 test('an evaluator sees the RFP read-only', async () => {

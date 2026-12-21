@@ -15,6 +15,7 @@ import {
 } from '../api/rfps';
 import AiLoader from '../components/ui/Loader';
 import InvitationsPanel from '../components/rfp/InvitationsPanel';
+import ProposalsPanel from '../components/rfp/ProposalsPanel';
 import { useAuth } from '../auth/useAuth';
 
 // Polling interval while the AI drafts in the background.
@@ -613,6 +614,8 @@ function RfpEditor() {
           {['approved', 'sent'].includes(rfp.status) && (
             <InvitationsPanel rfpId={id} canSend={canEdit} onChange={reloadRfp} />
           )}
+
+          {['sent', 'closed', 'awarded'].includes(rfp.status) && <ProposalsPanel rfpId={id} />}
         </>
       )}
     </div>
