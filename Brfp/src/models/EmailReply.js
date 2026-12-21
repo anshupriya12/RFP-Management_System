@@ -33,7 +33,8 @@ const EmailReply = sequelize.define(
       allowNull: true,
     },
     ai_score: {
-      type: DataTypes.DECIMAL(3, 2),
+      // 4,2 so that a score of 10.00 fits (3,2 stops at 9.99).
+      type: DataTypes.DECIMAL(4, 2),
       allowNull: true,
     },
 

@@ -133,6 +133,11 @@ async function processEmail(parsed) {
 
     const matchedRequest = findMatchingRequest(allRequests, referenceIds);
 
+    if (!matchedRequest) {
+      console.warn('Reply does not reference any sent RFP; ignored.');
+      return;
+    }
+
     const savedReply = await EmailReply.create({
       vendor_email: from,
       subject: parsed.subject || '',
@@ -143,13 +148,16 @@ async function processEmail(parsed) {
 
     console.log(`Reply saved! Request ID: ${matchedRequest.id} | Reply ID: ${savedReply.id}`);
 
+    // One job per reply. The job id makes BullMQ ignore a second job for the same reply.
     await emailQueue.add(
       'email-replies',
-      { proc_id: matchedRequest.id },
+      { reply_id: savedReply.id, proc_id: matchedRequest.id },
       {
+        jobId: `reply-${savedReply.id}`,
         attempts: 3,
         backoff: { type: 'exponential', delay: 5000 },
         removeOnComplete: true,
+        removeOnFail: { age: 7 * 24 * 60 * 60 },
       }
     );
   } catch (err) {
@@ -157,4 +165,4 @@ async function processEmail(parsed) {
   }
 }
 
-module.exports = { startImapListener };
+module.exports = { startImapListener, processEmail };

@@ -5,7 +5,37 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
-async function analyzeWithAI(vendorReply, userPrompt, replyId) {
+// Stopgap scoring (roadmap P0.3): the LLM still produces the score here. It is
+// replaced by deterministic, explainable evaluation in P1.9.
+const DEFAULT_SCORING_MODEL = 'models/gemini-3-flash-preview';
+
+// Checks the model's reply. Anything that is not exactly { score: 1-10, reason: text }
+// is rejected, so invalid output can never be stored as a score.
+function parseAnalysis(aiText) {
+  if (!aiText) {
+    throw new Error('Empty AI response');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(aiText);
+  } catch {
+    throw new Error('AI response is not valid JSON');
+  }
+
+  const { score, reason } = parsed ?? {};
+
+  if (typeof score !== 'number' || !Number.isFinite(score) || score < 1 || score > 10) {
+    throw new Error('AI response has no score between 1 and 10');
+  }
+  if (typeof reason !== 'string' || reason.trim() === '') {
+    throw new Error('AI response has no reason');
+  }
+
+  return { score, reason };
+}
+
+async function analyzeWithAI(vendorReply, rfp, replyId) {
 
 const prompt = `
 You are a senior enterprise procurement evaluator.
@@ -51,41 +81,31 @@ Important Instructions:
 - Ensure the JSON is valid and parseable.
 
 Procurement Request (RFP):
-${JSON.stringify(userPrompt, null, 2)}
+${JSON.stringify(rfp, null, 2)}
 
 Vendor Reply:
 ${vendorReply}
 
-Now evaluate the vendor reply according to the criteria above and minimum score should be 3.
+Now evaluate the vendor reply according to the criteria above.
 `;
 
 
   const response = await ai.models.generateContent({
-    model: "models/gemini-3-flash-preview",
-
-    generationConfig: {
-      responseMimeType: "application/json",
+    model: process.env.GEMINI_SCORING_MODEL || DEFAULT_SCORING_MODEL,
+    // @google/genai reads generation settings from `config`.
+    config: {
+      responseMimeType: 'application/json',
       temperature: 0.1,
     },
-
     contents: [
       {
-        role: "user",
+        role: 'user',
         parts: [{ text: prompt }],
       },
     ],
   });
 
-  const aiText =
-    response?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-  if (!aiText) {
-    throw new Error("Empty AI response");
-  }
-
-  const parsed = JSON.parse(aiText);
-
-  const { score, reason } = parsed;
+  const { score, reason } = parseAnalysis(response?.candidates?.[0]?.content?.parts?.[0]?.text);
 
   await EmailReply.update(
     {
@@ -93,12 +113,10 @@ Now evaluate the vendor reply according to the criteria above and minimum score 
       ai_reason: reason,
       ai_status: 'completed',
     },
-    { where: { procurement_request_id: replyId } }
+    { where: { id: replyId } }
   );
-
-  cosnsole.log("Everything worked");
 
   return { score, reason };
 }
 
-module.exports = analyzeWithAI;
+module.exports = { analyzeWithAI, parseAnalysis };
