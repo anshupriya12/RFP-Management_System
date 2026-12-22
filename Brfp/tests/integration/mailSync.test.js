@@ -87,7 +87,7 @@ class FakeMailbox {
 let rfp;
 
 beforeEach(async () => {
-  await sequelize.query('TRUNCATE email_replies, procurement_requests, mail_ingest_state RESTART IDENTITY CASCADE');
+  await sequelize.query('TRUNCATE email_replies, procurement_requests, vendors, mail_ingest_state RESTART IDENTITY CASCADE');
   rfp = await createRfp({ userPrompt: '50 laptops', templateFields: {}, sections: {} });
   await rfp.update({
     sent_vendors: ['sales@acme.example', 'bids@globex.example', 'offers@initech.example', 'vertrieb@mueller.example'],
