@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const rfpController = require('../controllers/rfpController');
 const evaluationController = require('../controllers/evaluationController');
+const decisionController = require('../controllers/decisionController');
 const validate = require('../middleware/validate');
 const { requireRole } = require('../middleware/auth');
 const v = require('../validators/rfps');
@@ -26,5 +27,9 @@ router.post('/rfps/:id/invitations', canWrite, id, validate({ body: v.invitation
 // Evaluation (P1.9): buyers and evaluators run and read it; code scores, never the AI.
 router.get('/rfps/:id/evaluations', canRead, id, evaluationController.list);
 router.post('/rfps/:id/evaluations', canRead, id, evaluationController.run);
+// Decision (P1.10): buyers decide, evaluators only read. The history is read-only for both.
+router.get('/rfps/:id/decision', canRead, id, decisionController.get);
+router.post('/rfps/:id/decision', canWrite, id, validate({ body: v.decisionBody }), decisionController.create);
+router.get('/rfps/:id/audit', canRead, id, decisionController.timeline);
 
 module.exports = router;

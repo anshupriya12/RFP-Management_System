@@ -84,8 +84,8 @@ describe('queuing (POST /rfps/:id/invitations)', () => {
     expect(tokens).toEqual([expect.stringMatching(/^[0-9a-f]{20}$/), expect.stringMatching(/^[0-9a-f]{20}$/)]);
     expect(new Set(tokens).size).toBe(2);
 
-    const [log] = await AuditLog.findAll({ raw: true });
-    expect(log).toMatchObject({ action: 'rfp.invitations_queued', entity_id: rfp.id, after: { vendor_ids: [acme.id, globex.id] } });
+    const [log] = await AuditLog.findAll({ where: { action: 'rfp.invitations_queued' }, raw: true });
+    expect(log).toMatchObject({ entity_id: rfp.id, after: { vendor_ids: [acme.id, globex.id] } });
   });
 
   test('only an approved (or already sent) RFP can be sent', async () => {

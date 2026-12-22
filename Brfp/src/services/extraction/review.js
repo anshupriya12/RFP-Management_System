@@ -9,10 +9,12 @@
 // - The client sends the field's updated_at: if someone else changed it meanwhile, 409
 //   instead of overwriting their work.
 // - Any change to a verified proposal reopens its review.
+// - Once the RFP is decided (P1.10), nothing can be changed.
 const { Op } = require('sequelize');
 const { sequelize } = require('../../config/db');
 const { Proposal, ProposalExtraction, ExtractedField } = require('../../models/index');
 const { audit } = require('../auditService');
+const { assertUndecided } = require('../decidedRfp');
 const { parseEdit, NEEDS_ACTION } = require('./reviewRules');
 const AppError = require('../../utils/AppError');
 
@@ -30,6 +32,9 @@ const currentRun = (proposalId, transaction) =>
 // Locks the proposal for the rest of the transaction, so reviews, "complete" and a new run
 // never interleave.
 async function lockOpenProposal(proposalId, transaction) {
+  const found = await Proposal.findByPk(proposalId, { attributes: ['rfp_id'], transaction });
+  if (!found) throw new AppError(404, 'NOT_FOUND', 'Proposal not found');
+  await assertUndecided(found.rfp_id, { transaction });
   const proposal = await Proposal.findByPk(proposalId, {
     transaction,
     lock: transaction.LOCK.UPDATE,

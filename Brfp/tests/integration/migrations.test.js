@@ -40,7 +40,11 @@ async function recreateDatabases(names) {
 
 // Schema objects a Sequelize model cannot express, so only the migrations create them.
 // They are compared separately (see "objects only migrations can create").
-const MIGRATION_ONLY_CONSTRAINTS = ['evaluation_criteria_weight_range'];
+const MIGRATION_ONLY_CONSTRAINTS = [
+  'evaluation_criteria_weight_range',
+  'decisions_award_has_proposal',
+  'decisions_reason_given',
+];
 
 // Everything that defines the schema, in a stable order (SequelizeMeta is bookkeeping).
 async function schemaOf(db) {
@@ -80,7 +84,7 @@ beforeAll(async () => {
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
   ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
-   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'Evaluation', 'EvaluationResult', 'EvaluationScore', 'index'].forEach((m) =>
+   'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'Evaluation', 'EvaluationResult', 'EvaluationScore', 'Decision', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
   Vendor = require('../../src/models/vendorModel');
@@ -154,6 +158,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0010-proposal-extraction.js',
     '0011-field-review.js',
     '0012-evaluations.js',
+    '0013-decisions.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -197,7 +202,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0012 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0013 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -438,5 +443,30 @@ describe('0005 data model v2', () => {
     await migrator.down({ to: '0012-evaluations.js' });
     expect(await tablesIn(db)).not.toContain('evaluation_scores');
     await migrator.up();
+  });
+
+  test('0013: the database itself refuses an incomplete or a second decision; undo is refused while one exists', async () => {
+    const migrator = createMigrator(db);
+    const [{ id }] = await select('SELECT min(id) AS id FROM procurement_requests');
+    const [{ id: userId }] = await select(`
+      INSERT INTO users (email, name, role, password_hash, "createdAt", "updatedAt")
+      VALUES ('decider@x.example', 'D', 'buyer', 'x', now(), now()) RETURNING id`);
+    const insert = (outcome, reason) =>
+      db.query(
+        `INSERT INTO decisions (rfp_id, outcome, reason, decided_by, "createdAt") VALUES (${id}, :outcome, :reason, ${userId}, now())`,
+        { replacements: { outcome, reason } }
+      );
+    await expect(insert('award', null)).rejects.toThrow(/decisions_award_has_proposal/);
+    await expect(insert('reject_all', 'too short')).rejects.toThrow(/decisions_reason_given/);
+    await insert('reject_all', 'No vendor meets the mandatory requirements');
+    await expect(insert('rebid', 'No vendor meets the mandatory requirements')).rejects.toThrow();
+
+    await expect(migrator.down({ to: '0013-decisions.js' })).rejects.toThrow(/Refusing to undo 0013: decisions has 1 row/);
+
+    await db.query('DELETE FROM decisions');
+    await migrator.down({ to: '0013-decisions.js' });
+    expect(await tablesIn(db)).not.toContain('decisions');
+    await migrator.up();
+    await db.query(`DELETE FROM users WHERE id = ${userId}`);
   });
 });

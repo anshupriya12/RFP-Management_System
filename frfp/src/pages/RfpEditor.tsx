@@ -14,6 +14,7 @@ import {
   type Section,
 } from '../api/rfps';
 import AiLoader from '../components/ui/Loader';
+import AuditTimeline from '../components/rfp/AuditTimeline';
 import InvitationsPanel from '../components/rfp/InvitationsPanel';
 import ProposalsPanel from '../components/rfp/ProposalsPanel';
 import { useAuth } from '../auth/useAuth';
@@ -43,6 +44,10 @@ const parseTarget = (text: string): number | string | null => {
   if (!t) return null;
   return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : t;
 };
+
+// An RFP has proposals and an evaluation page from the moment it is sent; one is cancelled only
+// by a decision (P1.10), so after sending too.
+const WAS_SENT = ['sent', 'closed', 'awarded', 'cancelled'];
 
 function RfpEditor() {
   const id = Number(useParams().id);
@@ -176,9 +181,11 @@ function RfpEditor() {
           <Link to={`/rfps/${id}/print`} className="text-blue-600 hover:underline">
             Printable view
           </Link>
-          {['sent', 'closed', 'awarded'].includes(rfp.status) && (
+          {WAS_SENT.includes(rfp.status) && (
             <Link to={`/rfps/${id}/evaluation`} className="text-blue-600 hover:underline">
-              Evaluate proposals
+              {['awarded', 'cancelled'].includes(rfp.status)
+                ? 'See the decision'
+                : 'Evaluate proposals'}
             </Link>
           )}
         </div>
@@ -620,7 +627,8 @@ function RfpEditor() {
             <InvitationsPanel rfpId={id} canSend={canEdit} onChange={reloadRfp} />
           )}
 
-          {['sent', 'closed', 'awarded'].includes(rfp.status) && <ProposalsPanel rfpId={id} />}
+          {WAS_SENT.includes(rfp.status) && <ProposalsPanel rfpId={id} />}
+          <AuditTimeline rfpId={id} />
         </>
       )}
     </div>

@@ -237,7 +237,7 @@ describe('approval', () => {
       '3 question(s) are not answered or dismissed.',
       'Set a submission deadline.',
     ]);
-    expect(await AuditLog.count()).toBe(0);
+    expect(await AuditLog.count({ where: { action: 'rfp.approve' } })).toBe(0);
   });
 
   test('records who approved it in the RFP and the audit log', async () => {
@@ -249,7 +249,8 @@ describe('approval', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({ status: 'approved', approved_by: me.id, approval_problems: [] });
-    const [log] = await AuditLog.findAll({ raw: true });
+    const [created, log] = await AuditLog.findAll({ order: [['id', 'ASC']], raw: true });
+    expect(created).toMatchObject({ action: 'rfp.create', actor_user_id: me.id, entity_type: 'procurement_request', entity_id: id });
     expect(log).toMatchObject({ action: 'rfp.approve', actor_user_id: me.id, entity_type: 'procurement_request', entity_id: id });
     expect(log.after.criteria).toHaveLength(5);
   });
@@ -262,7 +263,7 @@ describe('approval', () => {
     const res = await buyer.patch(`/api/v1/rfps/${id}`).send({ title: 'Changed' });
 
     expect(res.body.data).toMatchObject({ status: 'draft', approved_by: null, approved_at: null });
-    expect((await AuditLog.findAll({ order: [['id', 'ASC']], raw: true })).map((l) => l.action)).toEqual(['rfp.approve', 'rfp.approval_withdrawn']);
+    expect((await AuditLog.findAll({ order: [['id', 'ASC']], raw: true })).map((l) => l.action)).toEqual(['rfp.create', 'rfp.approve', 'rfp.approval_withdrawn']);
   });
 
   test('only approved RFPs can be sent; once sent, the RFP cannot be edited', async () => {

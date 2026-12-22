@@ -302,7 +302,7 @@ describe('confirming and correcting values', () => {
     expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', message });
     expect(res.body.errors[0].field).toBe(field);
     expect(fieldOf(await getExtraction(), body.field)).toEqual(target);
-    expect(await AuditLog.count()).toBe(0);
+    expect(await AuditLog.count({ where: { entity_type: 'extracted_field' } })).toBe(0);
   });
 
   test('a corrected value cannot be "confirmed" back as the AI value', async () => {

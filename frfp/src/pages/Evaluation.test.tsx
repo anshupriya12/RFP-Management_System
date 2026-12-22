@@ -6,6 +6,8 @@ import type { EvaluationResult, EvaluationsResponse } from '../api/evaluations';
 import Evaluation from './Evaluation';
 
 vi.mock('../api/axiosInstance', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+// The decision panel loads its own data and has its own tests.
+vi.mock('../components/rfp/DecisionPanel', () => ({ default: () => <p>Decision panel</p> }));
 const get = vi.mocked(axiosInstance.get);
 const post = vi.mocked(axiosInstance.post);
 
@@ -231,6 +233,16 @@ test('a tie, and no compliant proposal', async () => {
   expect(
     await screen.findByText(/No proposal meets every mandatory requirement/)
   ).toBeInTheDocument();
+});
+
+test('once decided, it can no longer be run and is not called out of date', async () => {
+  const rfp = { id: 7, status: 'awarded', currency: 'USD' };
+  get.mockReturnValue(ok(response({ rfp, stale: true })) as never);
+  renderPage();
+  expect(await screen.findByText(/it is no longer evaluated/)).toBeInTheDocument();
+  expect(screen.queryByText('Run the evaluation again')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('stale')).not.toBeInTheDocument();
+  expect(screen.getByText('Decision panel')).toBeInTheDocument();
 });
 
 test('a load failure is shown', async () => {

@@ -21,6 +21,7 @@ const {
 } = require('../models/index');
 const { evaluate, ENGINE_VERSION } = require('../evaluation/engine');
 const { audit } = require('./auditService');
+const { DECIDED } = require('./decidedRfp');
 const { canonical } = require('../utils/canonicalJson');
 const AppError = require('../utils/AppError');
 
@@ -138,11 +139,19 @@ async function loadInput(rfp, transaction) {
   return { input, excluded, inputs_hash };
 }
 
+// The hash of what an evaluation of this RFP would use now: an evaluation with another hash is
+// out of date.
+const currentInputsHash = async (rfp, transaction) =>
+  (await loadInput(rfp, transaction)).inputs_hash;
+
 // POST /rfps/:id/evaluations
 async function runEvaluation(rfpId, user) {
   const evaluationId = await sequelize.transaction(async (transaction) => {
     // One run at a time per RFP.
     const rfp = await findRfp(rfpId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (DECIDED.includes(rfp.status)) {
+      throw new AppError(409, 'RFP_DECIDED', 'A decision about this RFP has already been made');
+    }
     if (!EVALUABLE.includes(rfp.status)) {
       throw new AppError(409, 'RFP_NOT_SENT', 'Only an RFP that has been sent can be evaluated');
     }
@@ -317,4 +326,4 @@ async function getEvaluations(rfpId, { evaluationId } = {}) {
   };
 }
 
-module.exports = { runEvaluation, getEvaluations };
+module.exports = { runEvaluation, getEvaluations, currentInputsHash };

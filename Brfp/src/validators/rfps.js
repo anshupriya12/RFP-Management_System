@@ -98,6 +98,31 @@ const invitationsBody = z.object({
     .refine((ids) => ids.length <= MAX_VENDORS_PER_SEND, `At most ${MAX_VENDORS_PER_SEND} vendors per request`),
 });
 
+// The decision about an RFP (P1.10). Whether an award needs a reason depends on the evaluation,
+// so services/decisionService.js checks that; the other outcomes always need one. Whether it is
+// an override is worked out by the server and not accepted from the client.
+const positiveId = (name) =>
+  z
+    .number({ error: `${name} must be a positive integer` })
+    .int(`${name} must be a positive integer`)
+    .positive(`${name} must be a positive integer`);
+const closingReason = text(2000).min(20, 'Give a reason of at least 20 characters');
+const decisionBody = z.discriminatedUnion(
+  'outcome',
+  [
+    z.strictObject({
+      outcome: z.literal('award'),
+      evaluation_id: positiveId('evaluation_id'),
+      proposal_id: positiveId('proposal_id'),
+      reason: text(2000).optional(),
+    }),
+    z.strictObject({ outcome: z.literal('reject_all'), reason: closingReason }),
+    z.strictObject({ outcome: z.literal('rebid'), reason: closingReason }),
+  ],
+  { error: 'outcome must be award, reject_all or rebid' }
+);
+
 module.exports = {
+  decisionBody,
   invitationsBody,
   MAX_VENDORS_PER_SEND, rfpIdParams, createRfpBody, updateRfpBody, requirementsBody, criteriaBody, answersBody };

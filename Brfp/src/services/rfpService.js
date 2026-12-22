@@ -5,6 +5,7 @@ const ProcurementRequest = require('../models/procurementRequest');
 const RfpInvitation = require('../models/RfpInvitation');
 const Vendor = require('../models/vendorModel');
 const EvaluationCriterion = require('../models/EvaluationCriterion');
+const { audit } = require('./auditService');
 
 const TITLE_MAX = 200;
 
@@ -48,6 +49,15 @@ async function createRfp({ userPrompt, templateFields = {}, sections, createdBy,
     if (criteria.length) {
       await EvaluationCriterion.bulkCreate(criteria.map((c) => ({ ...c, rfp_id: id })), { transaction });
     }
+    await audit(
+      {
+        actor: { id: createdBy },
+        action: 'rfp.create',
+        entity: { type: 'procurement_request', id },
+        after: { status: 'draft', reference: rfp.reference },
+      },
+      { transaction }
+    );
     return rfp;
   });
 }

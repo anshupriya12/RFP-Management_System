@@ -9,10 +9,11 @@ import {
   type RequirementResult,
 } from '../api/evaluations';
 import { CRITERIA_LABELS } from '../api/rfps';
+import DecisionPanel from '../components/rfp/DecisionPanel';
 
 // The deterministic evaluation of an RFP (P1.9): a comparison table of the reviewed
 // proposals, every score with the calculation behind it, and a recommendation. Code scores;
-// the AI is not involved. Awarding is a person's decision (P1.10).
+// the AI is not involved. Awarding is a person's decision, made in the panel below (P1.10).
 
 const card = 'bg-white rounded-xl shadow p-6 space-y-3';
 const primary =
@@ -210,6 +211,7 @@ function Evaluation() {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -222,7 +224,7 @@ function Evaluation() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, reload]);
 
   const run = async () => {
     setBusy(true);
@@ -248,6 +250,7 @@ function Evaluation() {
   if (!data) return <p className="p-6 text-gray-500">Loading…</p>;
 
   const evaluation = data.current;
+  const decided = ['awarded', 'cancelled'].includes(data.rfp.status);
   const disqualified = evaluation?.results.filter((r) => r.status === 'disqualified') ?? [];
   const excluded = evaluation?.results.filter((r) => r.status === 'excluded') ?? [];
   const unchecked =
@@ -263,21 +266,27 @@ function Evaluation() {
       </div>
 
       <section className={card}>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            className={primary}
-            onClick={run}
-            disabled={busy || data.reviewed_proposals === 0}
-          >
-            {busy ? 'Evaluating…' : evaluation ? 'Run the evaluation again' : 'Run evaluation'}
-          </button>
+        {decided ? (
           <p className="text-sm text-gray-600">
-            {data.reviewed_proposals === 0
-              ? 'No proposal has a completed review yet: review the extracted values first.'
-              : `${data.reviewed_proposals} reviewed proposal(s) will be scored. Proposals not yet reviewed are listed, not scored.`}
+            A decision about this RFP has been made: it is no longer evaluated.
           </p>
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className={primary}
+              onClick={run}
+              disabled={busy || data.reviewed_proposals === 0}
+            >
+              {busy ? 'Evaluating…' : evaluation ? 'Run the evaluation again' : 'Run evaluation'}
+            </button>
+            <p className="text-sm text-gray-600">
+              {data.reviewed_proposals === 0
+                ? 'No proposal has a completed review yet: review the extracted values first.'
+                : `${data.reviewed_proposals} reviewed proposal(s) will be scored. Proposals not yet reviewed are listed, not scored.`}
+            </p>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-sm text-red-600">
             {error}
@@ -293,13 +302,20 @@ function Evaluation() {
               : ''}
           </p>
         )}
-        {data.stale && (
+        {data.stale && !decided && (
           <p className="rounded bg-amber-50 text-amber-800 p-3 text-sm" data-testid="stale">
             Something changed since this evaluation (a reviewed value, a weight, a requirement or
             which proposals are reviewed). Run it again to bring it up to date.
           </p>
         )}
       </section>
+
+      {/* Its options depend on the evaluation: a new or outdated one loads them again. */}
+      <DecisionPanel
+        key={`${evaluation?.id}-${data.stale}`}
+        rfpId={id}
+        onDecided={() => setReload((n) => n + 1)}
+      />
 
       {!evaluation && <p className="text-gray-600">This RFP has not been evaluated yet.</p>}
 

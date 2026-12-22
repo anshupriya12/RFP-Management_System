@@ -16,6 +16,7 @@ const {
 } = require('../../models/index');
 const { queueExtraction } = require('../../queue/extractionQueue');
 const { summarize } = require('./verify');
+const { assertUndecided } = require('../decidedRfp');
 const AppError = require('../../utils/AppError');
 
 // Moves the proposal to 'processing' if it is ready, and queues its job. Returns true if queued.
@@ -55,8 +56,9 @@ async function requeueExtractions() {
 
 // POST /proposals/:id/extract. 409 while documents are still being read.
 async function extractAgain(proposalId) {
-  const proposal = await Proposal.findByPk(proposalId, { attributes: ['id', 'status'] });
+  const proposal = await Proposal.findByPk(proposalId, { attributes: ['id', 'status', 'rfp_id'] });
   if (!proposal) throw new AppError(404, 'NOT_FOUND', 'Proposal not found');
+  await assertUndecided(proposal.rfp_id);
   if (proposal.status === 'processing') return { status: 'processing' };
   const pending = await Document.count({
     where: { proposal_id: proposalId, text_status: 'pending' },
