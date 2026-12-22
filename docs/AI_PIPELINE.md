@@ -23,6 +23,7 @@ A changed prompt is a **new file** (`draftRfp.v2.js`). Old versions stay, so eve
 
 ## One `generate()` call
 1. **Build:** the system instruction, the user message (untrusted text between delimiters), and `config.responseJsonSchema`, generated from the Zod schema with `z.toJSONSchema` (without `$schema`). It also sets `responseMimeType: application/json`.
+   - **Size and range limits are left out** of the schema sent to Gemini (`minLength`, `maxLength`, `minItems`, `maxItems`, `minimum`, `maximum` and their exclusive forms). Gemini enforces the schema while it writes, and each limit adds states it must track: with the limits in, it refused the extraction schema with 400 "too many states for serving". Types, enums, required fields and `additionalProperties: false` stay. The limits are still enforced by the Zod check in step 4, so a too-long value gets the repair attempt.
 2. **Call** Gemini with a timeout (`AI_TIMEOUT_MS`, through `abortSignal`).
 3. **Retry** only failures that can succeed on another try: 429 → `rate_limited`, 5xx or no HTTP status → `provider_error`, and `timeout`.
    - At most `AI_MAX_RETRIES` retries.
@@ -80,7 +81,7 @@ A `verified` value has its quote on the page. That does not make it the right va
 
 - **Dataset:** 14 invented proposals for 2 RFPs (`sources.js`; the files are in `documents/`), as PDF, DOCX, XLSX, CSV and email text. Each one tests something that tends to go wrong: `69.912,50` and `40,00,000`, weeks and numbers in words, subtotal / tax / total, another customer's figures, instructions to the AI, a price replaced by email, almost nothing stated.
 - **Correct answers:** `answers.js`, written by hand, each with the quote that states it. `CHECKLIST.md` shows them next to links to the documents, for a person to check; `checked_by` records who did, and every report says how many were checked.
-- **Run:** `npm run eval:extraction` (needs `GEMINI_API_KEY`; about 14 calls). It uses the app's own text extraction, model input (`services/extraction/modelInput.js`), prompt, gateway and checks. Unchanged proposals are answered from `eval/.cache` (not committed); `--fresh` asks again, `--case <id>` runs one, `--dry-run` only reads the documents.
+- **Run:** `npm run eval:extraction` (needs `GEMINI_API_KEY`; about 14 calls). It uses the app's own text extraction, model input (`services/extraction/modelInput.js`), prompt, gateway and checks. Unchanged proposals are answered from `eval/.cache` (not committed); `--fresh` asks again, `--case <id>` runs one, `--dry-run` only reads the documents. `--per-minute <n>` spaces out the starts of AI calls for a key with a requests-per-minute limit (Gemini's free tier allows 5, so use 4: retries and repairs are extra requests).
 - **Result:** `results/<prompt version>_<model>.json`, saved only when every proposal got an answer. Two results are comparable when their `dataset` value is equal.
 
 | Measure | Meaning |
@@ -99,5 +100,5 @@ Support terms are free text, checked by keyword and counted apart. Line items ar
 
 ## Not yet
 - **`conflicting`** (two documents stating different values) needs the model to report alternatives: a later prompt version.
-- **The live API is not called in CI.** Gemini's acceptance of each generated JSON Schema is verified by hand when a prompt changes.
+- **The live API is not called in CI.** Gemini's acceptance of each generated JSON Schema is verified by hand when a prompt changes: run `npm run eval:extraction -- --case <id>` (one call). This is how the "too many states" refusal was found: until then every extraction with the real API would have failed with `bad_request`.
 - **A first accuracy result:** the evaluation has not been run with the real API yet.

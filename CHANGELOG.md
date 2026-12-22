@@ -4,6 +4,11 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### Fix — Gemini refused every extraction request
+- With the real API, every proposal extraction failed with 400 ("the specified schema produces a constraint that has too many states"): the JSON schema sent to Gemini carried a size or range limit on almost every field. The tests use a fake Gemini, so this was found by the first real run of the accuracy evaluation.
+- The schema sent to Gemini now leaves out size and range limits (`src/ai/client.js`); the answer is still checked against the full Zod schema, with one repair attempt. This covers every prompt (drafting, reply scoring, extraction).
+- `npm run eval:extraction -- --per-minute <n>` spaces out the AI calls for a key with a requests-per-minute limit (Gemini's free tier allows 5).
+
 ### P1.12 — Extraction accuracy evaluation
 - **`npm run eval:extraction`** measures how often the AI's extracted values are right, on 14 invented proposals for 2 RFPs (PDF, DOCX, XLSX, CSV, email) with hand-written answers: correct, invented, missed, evidence verified, and wrong but shown as verified. Results are saved per prompt version and model. Not run with the real API yet, and the answers are waiting for a person's check (`Brfp/eval/extraction/CHECKLIST.md`).
 - It runs the app's own code: the step that builds the model's input is now shared (`services/extraction/modelInput.js`; the worker's input and its hash are unchanged). The AI gateway also returns the tokens used.
