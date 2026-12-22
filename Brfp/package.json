@@ -17,7 +17,9 @@
     "db:migrate": "node scripts/migrate.js up",
     "db:migrate:undo": "node scripts/migrate.js down",
     "db:status": "node scripts/migrate.js status",
-    "user:create": "node scripts/createUser.js"
+    "user:create": "node scripts/createUser.js",
+    "eval:build": "node eval/extraction/build.js",
+    "eval:extraction": "node eval/extraction/run.js"
   },
   "keywords": [],
   "author": "",

@@ -154,12 +154,14 @@ async function callWithRetries(meta, request, cfg) {
   }
 }
 
-// Returns { data, callIds }. `entity` ({ type, id }) links the ai_calls rows to a record; when
+// Returns { data, callIds, usage }: usage is the tokens of every answer, the rejected one before a
+// repair included. `entity` ({ type, id }) links the ai_calls rows to a record; when
 // the record does not exist yet, link them afterwards with linkCalls().
 async function generate({ prompt, input, entity }) {
   const cfg = aiConfig();
   const built = prompt.build(input);
   const meta = { prompt, entity, model: cfg.model, callIds: [] };
+  const tokens = { input_tokens: 0, output_tokens: 0 };
 
   const contents = [{ role: 'user', parts: [{ text: built.user }] }];
   const config = {
@@ -172,12 +174,15 @@ async function generate({ prompt, input, entity }) {
   for (let repair = 0; repair <= 1; repair += 1) {
     const result = await callWithRetries(meta, { model: cfg.model, contents, config }, cfg);
 
+    tokens.input_tokens += result.inputTokens ?? 0;
+    tokens.output_tokens += result.outputTokens ?? 0;
+
     let issues;
     try {
       const parsed = built.schema.safeParse(JSON.parse(result.text));
       if (parsed.success) {
         meta.callIds.push(await record(meta, { status: 'ok', ...usage(result) }));
-        return { data: parsed.data, callIds: meta.callIds.filter(Boolean) };
+        return { data: parsed.data, callIds: meta.callIds.filter(Boolean), usage: tokens };
       }
       issues = describeIssues(parsed.error);
     } catch {

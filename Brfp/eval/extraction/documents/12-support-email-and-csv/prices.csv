@@ -1,0 +1,6 @@
+Service;Quantity;Unit price;Total
+Service desk 24x7;12;3.200,00;38.400,00
+Field engineer;12;4.100,00;49.200,00
+Total excluding VAT;;;87.600,00
+VAT 21%;;;18.396,00
+Total including VAT;;;105.996,00

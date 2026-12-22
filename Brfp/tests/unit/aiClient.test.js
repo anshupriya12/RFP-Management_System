@@ -57,7 +57,11 @@ test('sends the system instruction, the input and a JSON schema made from the Zo
   mockGenerateContent.mockResolvedValue(answer('{"answer": 42}'));
   process.env.GEMINI_MODEL = 'gemini-test-model';
 
-  await expect(run()).resolves.toEqual({ data: { answer: 42 }, callIds: [expect.any(Number)] });
+  await expect(run()).resolves.toEqual({
+    data: { answer: 42 },
+    callIds: [expect.any(Number)],
+    usage: { input_tokens: 11, output_tokens: 3 },
+  });
 
   const [request] = mockGenerateContent.mock.calls[0];
   expect(request.model).toBe('gemini-test-model');
@@ -183,7 +187,7 @@ test('a failure to record usage does not lose the result', async () => {
   AiCall.create.mockRejectedValueOnce(new Error('db down'));
   mockGenerateContent.mockResolvedValue(answer('{"answer": 42}'));
 
-  await expect(run()).resolves.toEqual({ data: { answer: 42 }, callIds: [] });
+  await expect(run()).resolves.toMatchObject({ data: { answer: 42 }, callIds: [] });
 });
 
 test('never logs or stores the prompt, the input, the output or provider error text', async () => {

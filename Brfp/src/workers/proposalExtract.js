@@ -21,6 +21,7 @@ const {
 const { generate, linkCalls, AiError } = require('../ai/client');
 const { extractProposal } = require('../ai/prompts');
 const { aiConfig } = require('../ai/config');
+const { buildModelInput } = require('../services/extraction/modelInput');
 const { verifyExtraction, summarize } = require('../services/extraction/verify');
 const { carryOverReviews } = require('../services/extraction/reviewRules');
 const { audit } = require('../services/auditService');
@@ -30,7 +31,7 @@ const logger = require('../utils/logger').child({ module: 'proposal-extract' });
 // page with the price.
 const MAX_INPUT_CHARS = 400_000;
 
-// The model's input, built from the stored pages and requirements, plus what maps labels back.
+// The model's input, from the stored pages and requirements.
 async function buildInput(proposal) {
   const rfp = await ProcurementRequest.findByPk(proposal.rfp_id, { attributes: ['id', 'title'] });
   const requirements = await RfpRequirement.findAll({
@@ -52,35 +53,18 @@ async function buildInput(proposal) {
       ['document_id', 'ASC'],
       ['position', 'ASC'],
     ],
+    raw: true,
   });
-  const docById = new Map(documents.map((d) => [d.id, d]));
-  const labelledPages = pages.map((p, i) => {
-    const doc = docById.get(p.document_id);
-    const name =
-      doc.source === 'email_body' ? 'email text' : doc.filename || `attachment ${doc.id}`;
-    return {
-      label: `P${i + 1}`,
-      document_id: p.document_id,
-      locator: p.locator,
-      content: p.content,
-      low_text: p.low_text,
-      source: `${name}, ${p.locator}`,
-    };
+  return buildModelInput({
+    title: rfp?.title,
+    requirements,
+    documents: documents.map((d) => ({
+      id: d.id,
+      source: d.source,
+      filename: d.filename,
+      pages: pages.filter((p) => p.document_id === d.id),
+    })),
   });
-  const labelledRequirements = requirements.map((r, i) => ({
-    label: `R${i + 1}`,
-    id: r.id,
-    description: r.description,
-    metric_key: r.metric_key,
-    comparator: r.comparator,
-    target_value: r.target_value,
-    unit: r.unit,
-  }));
-  const input = {
-    rfp: { title: rfp?.title ?? '', requirements: labelledRequirements.map(({ id, ...r }) => r) }, // eslint-disable-line no-unused-vars
-    pages: labelledPages.map(({ document_id, locator, ...p }) => p), // eslint-disable-line no-unused-vars
-  };
-  return { input, pages: labelledPages, requirements: labelledRequirements };
 }
 
 const hashOf = (model, input) =>

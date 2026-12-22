@@ -6,6 +6,9 @@ node_modules/
 .env.*
 !.env.example
 
+# Saved AI answers of the accuracy evaluation
+Brfp/eval/.cache/
+
 # Build output and logs
 dist/
 *.log
