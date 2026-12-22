@@ -4,6 +4,9 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### Documentation
+- The README now explains the problem, the solution, the tech stack and the setup. The API reference moved to `docs/API.md` (with the user and what-if routes added and the analysis routes corrected), and the step-by-step workflow to `docs/HOW_IT_WORKS.md`.
+
 ### P2.6 — Evaluation report and "what if" weights
 - **Printable evaluation report** ("Printable report" on the evaluation page): the ranking, every score with its calculation, requirement results, disqualified and not-evaluated proposals with reasons, and the decision with its reason. "Print / save as PDF" uses the browser; nothing new on the server. It warns when the evaluation is out of date.
 - **"What if the weights were different?"** on the evaluation page: type other weights (they must add up to 100) and see each proposal's rank and points with the RFP's weights and with yours, and whether the recommendation would change. Calculated by the same engine from the same reviewed values; nothing is saved, and the recommendation and the decision do not change.
