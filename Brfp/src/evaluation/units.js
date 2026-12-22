@@ -17,16 +17,27 @@ const ALIASES = {
   y: 'year',
 };
 
-// " Years " → "year", "GB" → "gb", "" → null.
-function normalizeUnit(unit) {
-  if (unit === null || unit === undefined) return null;
-  let u = String(unit).trim().toLowerCase().replace(/\.$/, '');
-  if (!u) return null;
+const familyOf = (u) => Object.keys(FAMILIES).find((f) => u in FAMILIES[f]) ?? null;
+
+// One unit word: "Days" → "day", "GB" → "gb", "yr" → "year".
+function unitWord(word) {
+  let u = word.replace(/\.$/, '');
   if (u.length > 2 && u.endsWith('s')) u = u.slice(0, -1); // days → day, but keep "gb"
   return ALIASES[u] ?? u;
 }
 
-const familyOf = (u) => Object.keys(FAMILIES).find((f) => u in FAMILIES[f]) ?? null;
+// " Years " → "year", "GB" → "gb", "" → null. A known unit followed by other words counts as
+// that unit: "months on-site" → "month", "GB DDR5" → "gb". Other text stays as it is, so it
+// is compared only with the same words ("per month" is not "month").
+function normalizeUnit(unit) {
+  if (unit === null || unit === undefined) return null;
+  const u = String(unit).trim().toLowerCase();
+  if (!u) return null;
+  const whole = unitWord(u);
+  if (familyOf(whole)) return whole;
+  const first = unitWord(u.split(/[\s,;(]+/)[0]);
+  return familyOf(first) ? first : whole;
+}
 
 // The value expressed in `to`. → { value, converted } or null when the units do not match.
 // A missing unit on either side is taken to be the other one (the caller flags that).

@@ -121,3 +121,43 @@ describe('draftRfp v2', () => {
     expect(jsonSchemaFor(v2.build({ request: 'x' }).schema)).toMatchObject({ type: 'object', additionalProperties: false });
   });
 });
+describe('extractProposal v2', () => {
+  const { extractProposal } = require('../../src/ai/prompts');
+  const v1 = require('../../src/ai/prompts/extractProposal.v1'); // kept: old extractions name it
+  const input = {
+    rfp: { title: 'Laptops', requirements: [] },
+    pages: [
+      {
+        label: 'P1',
+        source: 'offer.pdf, page 1',
+        low_text: false,
+        content: 'Warranty: 36 months on-site',
+      },
+    ],
+  };
+
+  test('is the version the app uses; v1 is kept unchanged', () => {
+    expect(extractProposal).toMatchObject({
+      id: 'extract_proposal',
+      version: 'v2',
+      purpose: 'proposal_extraction',
+    });
+    expect(v1.version).toBe('v1');
+    expect(v1.build(input).system).not.toMatch(/bare unit|NOT support/);
+  });
+
+  test('asks for the bare unit, and keeps a warranty out of support terms', () => {
+    const { system } = extractProposal.build(input);
+    expect(system).toMatch(/unit is the bare unit only/);
+    expect(system).toMatch(/"on-site"/);
+    expect(system).toMatch(/A warranty, even an\s+on-site one, is NOT support/);
+    expect(system).toMatch(/support_terms is null/);
+  });
+
+  test('the same schema and input as v1: only the instructions changed', () => {
+    const a = extractProposal.build(input);
+    const b = v1.build(input);
+    expect(a.user).toBe(b.user);
+    expect(jsonSchemaFor(a.schema)).toEqual(jsonSchemaFor(b.schema));
+  });
+});

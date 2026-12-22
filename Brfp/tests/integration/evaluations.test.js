@@ -173,7 +173,7 @@ describe('running an evaluation', () => {
     const evaluation = await Evaluation.findOne();
     expect(evaluation).toMatchObject({
       rfp_id: rfp.id,
-      engine_version: 'v1',
+      engine_version: 'v2',
       recommended_proposal_id: A.id,
     });
     expect(evaluation.config.criteria.map((c) => c.key)).toEqual(

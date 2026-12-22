@@ -16,7 +16,7 @@ const { judge } = require('./requirements');
 const { convert } = require('./units');
 const F = require('./formulas');
 
-const ENGINE_VERSION = 'v1';
+const ENGINE_VERSION = 'v2'; // v2: a unit followed by other words is read ("months on-site")
 const CLOSE_GAP = 2;
 const DEFAULT_PREFERRED_NET_DAYS = 60;
 const FACTS = [

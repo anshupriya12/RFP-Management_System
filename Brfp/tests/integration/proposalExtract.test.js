@@ -210,7 +210,7 @@ describe('extracting a proposal', () => {
     expect(extraction).toMatchObject({
       status: 'succeeded',
       prompt_id: 'extract_proposal',
-      prompt_version: 'v1',
+      prompt_version: 'v2',
       page_count: 2,
     });
 
@@ -443,7 +443,7 @@ describe('API', () => {
     expect(runs).toHaveLength(1);
     expect(current).toMatchObject({
       status: 'succeeded',
-      prompt_version: 'extract_proposal@v1',
+      prompt_version: 'extract_proposal@v2',
       page_count: 2,
     });
     expect(current.summary).toMatchObject({

@@ -3,5 +3,5 @@
 module.exports = {
   draftRfp: require('./draftRfp.v2'),
   scoreReply: require('./scoreReply.v1'),
-  extractProposal: require('./extractProposal.v1'),
+  extractProposal: require('./extractProposal.v2'),
 };

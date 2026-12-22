@@ -1,5 +1,5 @@
 // The fields extracted from a proposal (P1.7), shared by the prompt's schema
-// (ai/prompts/extractProposal.v1.js) and the verification (verify.js).
+// (ai/prompts/extractProposal.vN.js) and the verification (verify.js).
 //
 // check: how code verifies a value against its quote
 //   'number'  the number must appear in the quote as written ("62,500" for 62500)

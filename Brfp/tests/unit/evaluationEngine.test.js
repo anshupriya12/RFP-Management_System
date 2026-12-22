@@ -220,6 +220,20 @@ describe('units', () => {
       null,
     ]);
   });
+  test('a known unit followed by other words is that unit; other text is kept whole', () => {
+    expect(
+      [
+        'months on-site',
+        'Years (on-site)',
+        'GB DDR5',
+        'yrs, comprehensive',
+        'per month',
+        'cores',
+      ].map(normalizeUnit)
+    ).toEqual(['month', 'year', 'gb', 'year', 'per month', 'core']);
+    expect(convert(36, 'months on-site', 'years')).toEqual({ value: 3, converted: true });
+    expect(convert(5, 'per month', 'month')).toBeNull();
+  });
 });
 
 describe('judging one requirement', () => {
