@@ -81,6 +81,30 @@ export interface EvaluationsResponse {
   }[];
 }
 
+// "What if" weights (P2.6): the ranking with other weights next to the RFP's own, both
+// calculated now from the same reviewed values. Never stored.
+interface Standing {
+  status: 'ranked' | 'disqualified';
+  rank: number | null;
+  total: number | null;
+}
+
+export interface WhatIfResponse {
+  rfp: { id: number; status: string };
+  engine_version: string;
+  criteria: { key: string; weight: number; what_if_weight: number }[];
+  recommendation: Recommendation | null;
+  what_if_recommendation: Recommendation | null;
+  results: {
+    proposal_id: number;
+    vendor: { id: number; name: string } | null;
+    now: Standing;
+    what_if: Standing;
+    scores: { criterion_key: string; score: number; weighted: number }[];
+  }[];
+  excluded: { proposal_id: number; vendor: { id: number; name: string } | null; reasons: Reason[] }[];
+}
+
 const data = <T>(p: Promise<{ data: { data: T } }>) => p.then((r) => r.data.data);
 
 export const evaluationApi = {
@@ -88,4 +112,8 @@ export const evaluationApi = {
     data<EvaluationsResponse>(axiosInstance.get(`/api/v1/rfps/${rfpId}/evaluations`)),
   run: (rfpId: number) =>
     data<EvaluationsResponse>(axiosInstance.post(`/api/v1/rfps/${rfpId}/evaluations`, {})),
+  whatIf: (rfpId: number, weights: Record<string, number>) =>
+    data<WhatIfResponse>(
+      axiosInstance.post(`/api/v1/rfps/${rfpId}/evaluations/what-if`, { weights })
+    ),
 };

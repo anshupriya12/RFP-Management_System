@@ -68,6 +68,13 @@ const criteriaBody = z.object({
     .refine((list) => new Set(list.map((c) => c.key)).size === list.length, 'Each criterion once'),
 });
 
+// "What if" weights (P2.6): one per criterion of the RFP; the service checks the keys and the sum.
+const whatIfBody = z
+  .object({
+    weights: z.record(z.string().max(30), z.number().min(0).max(100)),
+  })
+  .strict();
+
 const answersBody = z.object({
   answers: z
     .array(
@@ -125,4 +132,4 @@ const decisionBody = z.discriminatedUnion(
 module.exports = {
   decisionBody,
   invitationsBody,
-  MAX_VENDORS_PER_SEND, rfpIdParams, createRfpBody, updateRfpBody, requirementsBody, criteriaBody, answersBody };
+  MAX_VENDORS_PER_SEND, rfpIdParams, createRfpBody, updateRfpBody, requirementsBody, criteriaBody, whatIfBody, answersBody };

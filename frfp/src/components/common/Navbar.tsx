@@ -29,7 +29,7 @@ function Navbar() {
 
   return (
     <div className="flex flex-col min-h-screen">
-      <div className="w-full h-16 shadow-lg flex items-center justify-between px-4 md:px-10 bg-white z-50 fixed top-0">
+      <div className="w-full h-16 shadow-lg flex items-center justify-between px-4 md:px-10 bg-white z-50 fixed top-0 print:hidden">
         <p className="text-2xl md:text-3xl font-bold text-gray-900" onClick={() => user && navigate(homeFor(user))}>
           Procurement Service
         </p>
@@ -70,7 +70,7 @@ function Navbar() {
         </div>
       </div>
 
-      <div className="flex-1 bg-gray-100 mt-16">
+      <div className="flex-1 bg-gray-100 mt-16 print:mt-0 print:bg-white">
         <Outlet />
       </div>
     </div>

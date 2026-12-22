@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { errorMessage } from '../api/errorMessage';
-import {
-  evaluationApi,
-  type EvaluationResult,
-  type EvaluationsResponse,
-  type Reason,
-  type RequirementResult,
-} from '../api/evaluations';
+import { evaluationApi, type EvaluationResult, type EvaluationsResponse } from '../api/evaluations';
 import { CRITERIA_LABELS } from '../api/rfps';
 import DecisionPanel from '../components/rfp/DecisionPanel';
+import ReasonList from '../components/evaluation/ReasonList';
+import { RESULT, nameOf, pts } from '../components/evaluation/format';
+import WhatIfPanel from '../components/evaluation/WhatIfPanel';
 
 // The deterministic evaluation of an RFP (P1.9): a comparison table of the reviewed
 // proposals, every score with the calculation behind it, and a recommendation. Code scores;
@@ -18,43 +15,6 @@ import DecisionPanel from '../components/rfp/DecisionPanel';
 const card = 'bg-white rounded-xl shadow p-6 space-y-3';
 const primary =
   'bg-green-600 text-white px-4 py-2 rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed';
-
-const RESULT: Record<RequirementResult, { text: string; className: string }> = {
-  met: { text: 'Met', className: 'text-green-700' },
-  not_met: { text: 'Not met', className: 'text-red-600' },
-  not_stated: { text: 'Not stated', className: 'text-amber-700' },
-  cannot_compare: { text: 'Check by hand', className: 'text-amber-700' },
-  no_target: { text: 'No target', className: 'text-gray-500' },
-};
-
-const pts = (n: number | null) =>
-  n === null
-    ? '–'
-    : n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const nameOf = (r: Pick<EvaluationResult, 'vendor' | 'proposal_id'>) =>
-  r.vendor?.name ?? `Proposal ${r.proposal_id}`;
-
-function ReasonList({ reasons, proposalId }: { reasons: Reason[]; proposalId: number }) {
-  return (
-    <ul className="text-sm list-disc pl-5 space-y-1">
-      {reasons.map((r, i) => (
-        <li key={i}>
-          {r.text}
-          {r.quote && (
-            <span className="text-gray-600">
-              {' '}
-              — <q className="italic">{r.quote}</q>
-              {r.locator ? ` (${r.locator})` : ''}
-            </span>
-          )}{' '}
-          <Link to={`/proposals/${proposalId}/review`} className="text-blue-700 underline">
-            See the values
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 function RecommendationBanner({ data }: { data: EvaluationsResponse }) {
   const evaluation = data.current!;
@@ -263,6 +223,14 @@ function Evaluation() {
           ← Back to the RFP
         </Link>
         <h1 className="text-2xl font-bold text-gray-900">Evaluation</h1>
+        {evaluation && (
+          <Link
+            to={`/rfps/${id}/evaluation/report`}
+            className="ml-auto text-sm text-blue-700 underline"
+          >
+            Printable report
+          </Link>
+        )}
       </div>
 
       <section className={card}>
@@ -333,6 +301,9 @@ function Evaluation() {
               </div>
             ))}
           </section>
+          {evaluation.results.some((r) => r.status === 'ranked') && (
+            <WhatIfPanel key={evaluation.id} rfpId={id} criteria={evaluation.criteria} />
+          )}
           {disqualified.length > 0 && (
             <section className={card}>
               <h2 className="font-semibold">Disqualified</h2>

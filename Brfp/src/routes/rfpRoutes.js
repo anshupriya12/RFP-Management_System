@@ -27,6 +27,8 @@ router.post('/rfps/:id/invitations', canWrite, id, validate({ body: v.invitation
 // Evaluation (P1.9): buyers and evaluators run and read it; code scores, never the AI.
 router.get('/rfps/:id/evaluations', canRead, id, evaluationController.list);
 router.post('/rfps/:id/evaluations', canRead, id, evaluationController.run);
+// "What if" weights (P2.6): calculated for buyers and evaluators, never stored.
+router.post('/rfps/:id/evaluations/what-if', canRead, id, validate({ body: v.whatIfBody }), evaluationController.whatIfRanking);
 // Decision (P1.10): buyers decide, evaluators only read. The history is read-only for both.
 router.get('/rfps/:id/decision', canRead, id, decisionController.get);
 router.post('/rfps/:id/decision', canWrite, id, validate({ body: v.decisionBody }), decisionController.create);

@@ -326,4 +326,87 @@ async function getEvaluations(rfpId, { evaluationId } = {}) {
   };
 }
 
-module.exports = { runEvaluation, getEvaluations, currentInputsHash };
+// Weights must cover exactly the RFP's criteria and add up to 100, as the stored ones do.
+function checkWeights(criteria, weights) {
+  const keys = criteria.map((c) => c.key);
+  const given = Object.keys(weights);
+  const errors = [
+    ...keys
+      .filter((k) => !given.includes(k))
+      .map((k) => ({ field: `weights.${k}`, message: 'Weight is required' })),
+    ...given
+      .filter((k) => !keys.includes(k))
+      .map((k) => ({ field: `weights.${k}`, message: 'Not a criterion of this RFP' })),
+  ];
+  if (errors.length)
+    throw new AppError(400, 'VALIDATION_ERROR', "The weights do not match the RFP's criteria", {
+      errors,
+    });
+  const total = keys.reduce((sum, k) => sum + weights[k], 0);
+  if (Math.abs(total - 100) > 0.001)
+    throw new AppError(400, 'VALIDATION_ERROR', `The weights add up to ${total}, not 100`, {
+      errors: [{ field: 'weights', message: `The weights add up to ${total}, not 100` }],
+    });
+}
+
+const brief = (r) => ({ status: r.status, rank: r.rank ?? null, total: r.total ?? null });
+
+// POST /rfps/:id/evaluations/what-if (P2.6): the ranking the RFP's current reviewed values would
+// get with other weights, next to the ranking with its own weights. Both are calculated now, by
+// the same engine, from the same values, so the only difference is the weights. Nothing is
+// stored or audited: it changes no recommendation and no decision.
+async function whatIf(rfpId, weights) {
+  const rfp = await findRfp(rfpId);
+  if (!EVALUABLE.includes(rfp.status) && !DECIDED.includes(rfp.status)) {
+    throw new AppError(409, 'RFP_NOT_SENT', 'Only an RFP that has been sent can be evaluated');
+  }
+  const { input, excluded } = await loadInput(rfp);
+  if (!input.criteria.length) {
+    throw new AppError(409, 'CRITERIA_INVALID', 'This RFP has no evaluation criteria');
+  }
+  checkWeights(input.criteria, weights);
+  if (!input.proposals.length) {
+    throw new AppError(
+      409,
+      'NOTHING_TO_EVALUATE',
+      'No proposal has a completed review yet: review the extracted values first'
+    );
+  }
+
+  const now = evaluate(input);
+  const alt = evaluate({
+    ...input,
+    criteria: input.criteria.map((c) => ({ ...c, weight: weights[c.key] })),
+  });
+  const before = new Map(now.results.map((r) => [r.proposal_id, r]));
+  return {
+    rfp: { id: rfp.id, status: rfp.status },
+    engine_version: alt.engine_version,
+    criteria: input.criteria.map((c) => ({
+      key: c.key,
+      weight: c.weight,
+      what_if_weight: weights[c.key],
+    })),
+    recommendation: now.recommendation,
+    what_if_recommendation: alt.recommendation,
+    // In the what-if order: ranked first, then disqualified (the weights never change that).
+    results: alt.results.map((r) => ({
+      proposal_id: r.proposal_id,
+      vendor: r.vendor ?? null,
+      now: brief(before.get(r.proposal_id)),
+      what_if: brief(r),
+      scores: r.scores.map((s) => ({
+        criterion_key: s.criterion_key,
+        score: s.score,
+        weighted: s.weighted,
+      })),
+    })),
+    excluded: excluded.map((e) => ({
+      proposal_id: e.proposal_id,
+      vendor: e.vendor,
+      reasons: e.reasons,
+    })),
+  };
+}
+
+module.exports = { runEvaluation, getEvaluations, currentInputsHash, whatIf };

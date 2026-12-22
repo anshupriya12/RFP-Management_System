@@ -306,3 +306,129 @@ describe('when an evaluation cannot run', () => {
     expect(await EvaluationResult.count()).toBe(0);
   });
 });
+
+describe('what if (P2.6): other weights, calculated and never stored', () => {
+  const PRICE_HEAVY = { technical: 20, price: 60, delivery: 10, warranty: 5, payment_terms: 5 };
+  const whatIf = (weights, agent = buyer) =>
+    agent.post(`/api/v1/rfps/${rfp.id}/evaluations/what-if`).send({ weights });
+  const rows = async () => ({
+    evaluations: await Evaluation.count(),
+    results: await EvaluationResult.count(),
+    audit: await AuditLog.count(),
+  });
+
+  test('more weight on price puts Charlie first; the RFP and its evaluations do not change', async () => {
+    const before = await rows();
+    const res = await whatIf(PRICE_HEAVY, evaluator);
+    expect(res.status).toBe(200);
+    const data = res.body.data;
+
+    expect(
+      data.results.map((r) => [
+        r.vendor.name,
+        r.now.rank,
+        r.now.total,
+        r.what_if.rank,
+        r.what_if.total,
+      ])
+    ).toEqual([
+      ['Charlie', 2, 92.5, 1, 95.42],
+      ['Alpha', 1, 93.8, 2, 95.1],
+      ['Bravo', null, null, null, null],
+    ]);
+    expect(data.results[2].what_if.status).toBe('disqualified');
+    expect(data.recommendation).toMatchObject({ proposal_id: A.id, total: 93.8 });
+    expect(data.what_if_recommendation).toMatchObject({
+      proposal_id: C.id,
+      total: 95.42,
+      close: true,
+    });
+    expect(data.criteria).toEqual([
+      { key: 'technical', weight: 35, what_if_weight: 20 },
+      { key: 'price', weight: 30, what_if_weight: 60 },
+      { key: 'delivery', weight: 15, what_if_weight: 10 },
+      { key: 'warranty', weight: 10, what_if_weight: 5 },
+      { key: 'payment_terms', weight: 10, what_if_weight: 5 },
+    ]);
+    expect(data.results[0].scores.find((s) => s.criterion_key === 'price')).toEqual({
+      criterion_key: 'price',
+      score: 100,
+      weighted: 60,
+    });
+    expect(data.excluded).toEqual([
+      expect.objectContaining({
+        proposal_id: D.id,
+        reasons: [{ text: 'Review not complete (status: needs review)' }],
+      }),
+    ]);
+
+    expect(await rows()).toEqual(before);
+    expect(
+      (await EvaluationCriterion.findAll({ order: [['id', 'ASC']] })).map((c) => Number(c.weight))
+    ).toEqual([35, 30, 15, 10, 10]);
+  });
+
+  test("the RFP's own weights give the same ranking as a stored evaluation", async () => {
+    const stored = (await runEvaluation()).body.data.current.results;
+    const own = Object.fromEntries(DEFAULT_CRITERIA.map((c) => [c.key, c.weight]));
+    const { results } = (await whatIf(own)).body.data;
+    for (const r of results) {
+      const s = stored.find((x) => x.proposal_id === r.proposal_id);
+      expect([r.now.rank, r.now.total, r.what_if.rank, r.what_if.total]).toEqual([
+        s.rank,
+        s.total,
+        s.rank,
+        s.total,
+      ]);
+    }
+  });
+
+  test.each([
+    [
+      'a missing criterion',
+      { technical: 40, price: 30, delivery: 15, warranty: 15 },
+      'weights.payment_terms',
+    ],
+    [
+      'a criterion the RFP does not have',
+      { ...PRICE_HEAVY, technical: 10, speed: 10 },
+      'weights.speed',
+    ],
+    ['weights that do not add up to 100', { ...PRICE_HEAVY, price: 50 }, 'weights'],
+  ])('%s: 400 with the field', async (_name, weights, field) => {
+    const res = await whatIf(weights);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(res.body.errors.map((e) => e.field)).toContain(field);
+  });
+
+  test.each([
+    ['a negative weight', { weights: { ...PRICE_HEAVY, technical: -5, price: 85 } }],
+    ['a weight over 100', { weights: { technical: 120 } }],
+    ['a weight that is not a number', { weights: { ...PRICE_HEAVY, price: '60' } }],
+    ['other keys', { weights: PRICE_HEAVY, save: true }],
+  ])('%s: 400', async (_name, body) => {
+    const res = await buyer.post(`/api/v1/rfps/${rfp.id}/evaluations/what-if`).send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+
+  test('still works after a decision: it changes nothing', async () => {
+    await rfp.update({ status: 'awarded' });
+    const res = await whatIf(PRICE_HEAVY);
+    expect(res.status).toBe(200);
+    expect(res.body.data.rfp.status).toBe('awarded');
+  });
+
+  test('an RFP that was not sent: 409; no reviewed proposal: 409; unknown RFP: 404', async () => {
+    await rfp.update({ status: 'approved' });
+    expect((await whatIf(PRICE_HEAVY)).body.code).toBe('RFP_NOT_SENT');
+    await rfp.update({ status: 'sent' });
+    await Proposal.update({ status: 'needs_review' }, { where: {} });
+    expect((await whatIf(PRICE_HEAVY)).body.code).toBe('NOTHING_TO_EVALUATE');
+    const res = await buyer
+      .post('/api/v1/rfps/9999/evaluations/what-if')
+      .send({ weights: PRICE_HEAVY });
+    expect(res.status).toBe(404);
+  });
+});
