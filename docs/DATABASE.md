@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0012)
+## Tables (after migration 0013)
 
 ```mermaid
 erDiagram
@@ -24,6 +24,9 @@ erDiagram
     RFP_REQUIREMENTS ||--o{ EXTRACTED_FIELDS : "vendor value for"
     PROCUREMENT_REQUESTS ||--o{ EVALUATIONS : "evaluated in runs"
     EVALUATIONS ||--o{ EVALUATION_RESULTS : "one per proposal"
+    PROCUREMENT_REQUESTS ||--o| DECISIONS : "decided by"
+    EVALUATIONS ||--o{ DECISIONS : "basis of"
+    USERS ||--o{ DECISIONS : makes
     PROPOSALS ||--o{ EVALUATION_RESULTS : "scored in"
     EVALUATION_RESULTS ||--o{ EVALUATION_SCORES : "one per criterion"
     USERS ||--o{ AUDIT_LOGS : performs
@@ -41,6 +44,7 @@ erDiagram
 | `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
 | `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
 | `documents` | The parts of a received email: its body and each attachment | See below. |
+| `decisions` | What a person decided about an RFP and why; one per RFP (P1.10) | See below. |
 | `evaluations` | One run of the evaluation engine for an RFP (P1.9) | See below. |
 | `evaluation_results` | One proposal in one evaluation: ranked, disqualified or excluded | See below. |
 | `evaluation_scores` | One criterion's score for one proposal in one evaluation | See below. |
@@ -112,6 +116,13 @@ erDiagram
 - `evaluation_results`: `evaluation_id` (CASCADE), `proposal_id` (CASCADE), unique together; `status` `ranked | disqualified | excluded`, `rank`, `total` (decimal 6,2), `reasons` (jsonb: text, and for requirements the quote, locator and field id), `requirements` (jsonb: the result per RFP requirement), `inputs` (jsonb: the values used, with extracted field ids).
 - `evaluation_scores`: `result_id` (CASCADE), `criterion_key` (unique per result), `weight`, `score`, `weighted` (decimals), `explanation`, `flags` (jsonb).
 
+### `decisions` (P1.10)
+- `rfp_id` (unique: one decision per RFP), `outcome` `award | reject_all | rebid`, `selected_proposal_id` (awards only), `evaluation_id` and `recommended_proposal_id` (what it was based on; null when an RFP is closed without an up-to-date evaluation), `is_override`, `reason`, `decided_by`. No `updatedAt`: rows are never changed.
+- All foreign keys are RESTRICT: what a decision refers to cannot be deleted.
+- Check constraints (only in the migration): an award has a proposal and an evaluation, the other outcomes have no proposal; an override, `reject_all` and `rebid` have a reason of at least 20 characters. The tie and "check by hand" cases, which depend on the evaluation, are checked in `services/decisionService.js`.
+- The RFP becomes `awarded`, or `cancelled` for the other two outcomes, in the same transaction.
+- Lock order: the RFP first (a decision `FOR UPDATE`, a review `FOR SHARE`), then the proposal.
+
 ## Migrations
 | File | What it does |
 |---|---|
@@ -127,6 +138,7 @@ erDiagram
 | `0010-proposal-extraction.js` | `proposal_extractions`, `extracted_fields`. Undo is refused while any extraction exists. |
 | `0011-field-review.js` | `extracted_fields`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`. Undo is refused once any field has been reviewed. |
 | `0012-evaluations.js` | `evaluations`, `evaluation_results`, `evaluation_scores`. Undo is refused while any evaluation exists. |
+| `0013-decisions.js` | `decisions`. Undo is refused while any decision exists. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;

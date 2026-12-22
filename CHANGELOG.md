@@ -4,6 +4,12 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.10 — Decision workflow and history
+- **Decide on the evaluation page:** award the recommended proposal, award another ranked one (override), reject all, or rebid. A reason of at least 20 characters is required for an override, a rejection, a rebid, a tie, and a proposal with a mandatory requirement to check by hand. Buyers and admins decide; evaluators read.
+- **Safe by construction:** awards need the latest, up-to-date evaluation; one decision per RFP (unique index), final, saved with the RFP's status and an audit entry or not at all. Afterwards reviews, extractions and evaluations of the RFP are refused (409 `RFP_DECIDED`).
+- **History** ("Show history" on the RFP page): every audit entry of the RFP, with who, when and why. Creating an RFP is now audited too (`rfp.create`); older RFPs start at their first recorded action. Edits to a draft are still not audited.
+- **Database:** migration `0013` (`decisions`). **API:** `GET` / `POST /rfps/:id/decision`, `GET /rfps/:id/audit`.
+
 ### P1.9 — Deterministic evaluation engine
 - **Pure engine** (`src/evaluation/`): requirements compared by code (numbers with unit conversion, text, yes/no); a mandatory requirement not met or not stated disqualifies; 0–100 scores for technical compliance, price (including tax, never across currencies), delivery, warranty and payment terms; weighted total, rank, and a recommendation marked close under 2 points or on a tie. Every score carries its calculation and flags. The roadmap's worked example (93.8 / disqualified / 92.5) is a test.
 - **Only reviewed proposals are scored**; the others are listed as not evaluated, with the reason.

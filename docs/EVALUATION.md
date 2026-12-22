@@ -27,7 +27,7 @@ How the system compares proposals and recommends one. **Code scores; the AI is n
    - **Required delivery days / warranty months** come from the criterion's `params` (`required_days`, `required_months`), otherwise from the RFP's delivery (`<=`) and warranty (`>=`) requirements (the strictest), otherwise the score is relative. **Preferred net days:** `params.preferred_net_days`, default 60.
    - **Comparison currency:** the RFP's currency, otherwise the most common one among compliant proposals.
 4. **Total and rank.** Total = Σ score × weight ÷ 100, ranked on unrounded totals; totals equal to 2 decimals share a rank. Stored values are rounded to 2 decimals; explanations show 1.
-5. **Recommendation:** the first-ranked proposal, with its lead over the second. A tie, or a lead under 2 points (`CLOSE_GAP`), is marked: a person should decide. The system recommends; it never awards (P1.10).
+5. **Recommendation:** the first-ranked proposal, with its lead over the second. A tie, or a lead under 2 points (`CLOSE_GAP`), is marked: a person should decide. The system recommends; it never awards: a person decides (P1.10, `services/decisionService.js`). An award must cite the latest evaluation and that evaluation must not be out of date; awarding any proposal not ranked first is an override.
 
 ## Worked example (roadmap §5.5, a unit test and an integration test)
 Laptop RFP: RAM ≥ 32 GB, SSD ≥ 1 TB and an i7 CPU mandatory; warranty ≥ 3 years; delivery ≤ 30 days; default weights.
@@ -47,6 +47,8 @@ Alpha is recommended, 1.3 points ahead: a close result. Bravo is the cheapest bu
 - Each run is audited (`evaluation.run`).
 
 **Out of date:** `inputs_hash` covers the engine version, weights, parameters, requirements, every value used and which proposals were left out. If today's inputs give another hash, the API returns `stale: true` and the page asks to run again. Earlier runs keep what they said.
+
+**After a decision** the RFP is no longer evaluated and its reviewed values are locked. A vendor email that arrives later is still stored and extracted, but changes neither the decision nor the evaluation it cites.
 
 ## Changing the engine
 A changed formula is a new `ENGINE_VERSION`; the version is stored with each run. Add a table-driven case to `tests/unit/evaluationEngine.test.js` for every rule.
