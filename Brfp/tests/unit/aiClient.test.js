@@ -220,3 +220,93 @@ test('backoff: full jitter under an exponential cap of 8 s', () => {
 test('jsonSchemaFor drops the $schema key Gemini does not expect', () => {
   expect(jsonSchemaFor(z.object({ a: z.string() }))).not.toHaveProperty('$schema');
 });
+
+describe('schema sent to Gemini has no size or range limits', () => {
+  // Gemini refuses schemas with many limits ("too many states for serving", 400): they are left
+  // out of the request and checked by the Zod schema instead.
+  const LIMITS =
+    /"(minLength|maxLength|minItems|maxItems|minimum|maximum|exclusiveMinimum|exclusiveMaximum)"\s*:/;
+
+  test('limits are removed at every depth; types, enums and required fields stay', () => {
+    const schema = z
+      .object({
+        code: z.string().length(3).nullable(),
+        score: z.number().min(0).max(100),
+        rows: z
+          .array(z.object({ name: z.string().min(1).max(50), kind: z.enum(['a', 'b']) }).strict())
+          .min(1)
+          .max(20),
+        maxLength: z.number().gt(0), // a property with a keyword's name is kept
+      })
+      .strict();
+
+    const sent = jsonSchemaFor(schema);
+
+    expect(sent.properties).toHaveProperty('maxLength', { type: 'number' });
+    expect(sent.properties.code).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
+    expect(sent.properties.score).toEqual({ type: 'number' });
+    expect(sent.properties.rows).toEqual({
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { name: { type: 'string' }, kind: { type: 'string', enum: ['a', 'b'] } },
+        required: ['name', 'kind'],
+        additionalProperties: false,
+      },
+    });
+    expect(sent.required).toEqual(['code', 'score', 'rows', 'maxLength']);
+    expect(sent.additionalProperties).toBe(false);
+  });
+
+  test('every prompt the app uses sends a schema without limits', () => {
+    const { draftRfp, scoreReply, extractProposal } = require('../../src/ai/prompts');
+    const schemas = [
+      draftRfp.build({ request: 'x' }).schema,
+      scoreReply.build({ rfp: {}, reply: 'x' }).schema,
+      extractProposal.build({
+        rfp: {
+          title: 't',
+          requirements: [
+            {
+              label: 'R1',
+              description: 'd',
+              metric_key: null,
+              comparator: null,
+              target_value: null,
+              unit: null,
+            },
+          ],
+        },
+        pages: [{ label: 'P1', source: 's', low_text: false, content: 'x' }],
+      }).schema,
+    ];
+    for (const schema of schemas) {
+      expect(JSON.stringify(z.toJSONSchema(schema))).toMatch(LIMITS); // the Zod schemas do have limits
+      expect(JSON.stringify(jsonSchemaFor(schema))).not.toMatch(LIMITS);
+    }
+  });
+
+  test('the limits are still enforced on the answer: a too-long value gets the repair attempt', async () => {
+    const limited = {
+      ...prompt,
+      build: () => ({
+        system: 's',
+        user: 'u',
+        schema: z.object({ code: z.string().max(3) }).strict(),
+      }),
+    };
+    mockGenerateContent
+      .mockResolvedValueOnce(answer('{"code": "TOO-LONG"}'))
+      .mockResolvedValueOnce(answer('{"code": "EUR"}'));
+
+    await expect(generate({ prompt: limited, input: {} })).resolves.toMatchObject({
+      data: { code: 'EUR' },
+    });
+
+    expect(mockGenerateContent.mock.calls[0][0].config.responseJsonSchema.properties.code).toEqual({
+      type: 'string',
+    });
+    expect(rows().map((r) => r.status)).toEqual(['invalid_output', 'ok']);
+    expect(mockGenerateContent.mock.calls[1][0].contents.at(-1).parts[0].text).toMatch(/code: /);
+  });
+});

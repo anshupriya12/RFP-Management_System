@@ -34,10 +34,41 @@ function gemini(apiKey) {
   return client;
 }
 
+// Size and range limits are left out of the schema sent to Gemini: it enforces the schema while
+// it writes, and every limit (e.g. "at most 500 characters" on each text) multiplies the states it
+// must track, until it refuses the request with 400 "too many states for serving". The limits
+// still apply: the answer is checked against the full Zod schema (and repaired once) below.
+const LIMIT_KEYWORDS = new Set([
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+]);
+// Maps whose keys are names (of properties or definitions), not keywords.
+const NAME_MAPS = new Set(['properties', '$defs', 'definitions']);
+
+function withoutLimits(node) {
+  if (Array.isArray(node)) return node.map(withoutLimits);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (LIMIT_KEYWORDS.has(key)) continue;
+    out[key] =
+      NAME_MAPS.has(key) && value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, withoutLimits(sub)]))
+        : withoutLimits(value);
+  }
+  return out;
+}
+
 // JSON Schema for Gemini's responseJsonSchema, generated from the prompt's Zod schema.
 function jsonSchemaFor(schema) {
   const { $schema, ...jsonSchema } = z.toJSONSchema(schema); // eslint-disable-line no-unused-vars
-  return jsonSchema;
+  return withoutLimits(jsonSchema);
 }
 
 function classify(err, timedOut) {

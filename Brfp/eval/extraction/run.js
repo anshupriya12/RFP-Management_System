@@ -3,6 +3,7 @@
 //   npm run eval:extraction -- --case 07-laptops-misleading-numbers
 //   npm run eval:extraction -- --fresh           ask again, also for unchanged proposals
 //   npm run eval:extraction -- --dry-run         read the documents only, no AI call
+//   npm run eval:extraction -- --per-minute 4    start at most 4 AI calls a minute (free tier)
 //
 // Needs GEMINI_API_KEY in Brfp/.env. Each proposal goes through the app's own text extraction,
 // prompt, gateway and checks; only the database is left out (ai_calls gets its rows if it is
@@ -44,10 +45,23 @@ function requestHash(input, model) {
   });
 }
 
-async function ask(input, model, fresh) {
+// Spaces out the starts of AI calls by `gapMs`, for API keys with a requests-per-minute limit
+// (Gemini's free tier allows 5). Retries and repairs inside generate() are extra requests, so
+// stay a little under the limit. Cached answers do not wait.
+let nextStart = 0;
+async function waitTurn(gapMs) {
+  if (!gapMs) return;
+  const now = Date.now();
+  const at = Math.max(now, nextStart);
+  nextStart = at + gapMs;
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+}
+
+async function ask(input, model, { fresh, gapMs }) {
   const file = path.join(CACHE_DIR, `${requestHash(input, model)}.json`);
   if (!fresh && fs.existsSync(file))
     return { ...JSON.parse(fs.readFileSync(file, 'utf8')), cached: true };
+  await waitTurn(gapMs);
   const started = Date.now();
   const { data, usage } = await generate({ prompt: extractProposal, input });
   const answer = { data, usage, latency_ms: Date.now() - started };
@@ -56,11 +70,11 @@ async function ask(input, model, fresh) {
   return { ...answer, cached: false };
 }
 
-async function runCase(example, { model, fresh, dryRun }) {
+async function runCase(example, { model, fresh, gapMs, dryRun }) {
   const loaded = await loadCase(example);
   if (dryRun) return { id: loaded.id, pages: loaded.pages };
   try {
-    const { data, ...call } = await ask(loaded.input, model, fresh);
+    const { data, ...call } = await ask(loaded.input, model, { fresh, gapMs });
     const rows = verifyExtraction(data, loaded);
     const scores = scoreCase(loaded.answer, rows).map((s) => ({ case_id: loaded.id, ...s }));
     return { id: loaded.id, scores, ...call };
@@ -118,8 +132,13 @@ async function main() {
       case: { type: 'string' },
       fresh: { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      'per-minute': { type: 'string' },
     },
   });
+  const perMinute = options['per-minute'] === undefined ? null : Number(options['per-minute']);
+  if (perMinute !== null && !(perMinute > 0))
+    throw new Error('--per-minute must be a number above 0');
+  const gapMs = perMinute ? Math.ceil(60000 / perMinute) : 0;
   const examples = options.case ? CASES.filter((c) => c.id === options.case) : CASES;
   if (!examples.length) throw new Error(`No example proposal is called "${options.case}"`);
 
@@ -129,7 +148,7 @@ async function main() {
     throw new Error('Set GEMINI_API_KEY in Brfp/.env first (or use --dry-run)');
 
   const runs = await mapLimit(examples, CONCURRENCY, (example) =>
-    runCase(example, { model, fresh: options.fresh, dryRun })
+    runCase(example, { model, fresh: options.fresh, gapMs, dryRun })
   );
   if (dryRun) {
     for (const { id, pages } of runs)
