@@ -4,6 +4,11 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.12 — Extraction accuracy evaluation
+- **`npm run eval:extraction`** measures how often the AI's extracted values are right, on 14 invented proposals for 2 RFPs (PDF, DOCX, XLSX, CSV, email) with hand-written answers: correct, invented, missed, evidence verified, and wrong but shown as verified. Results are saved per prompt version and model. Not run with the real API yet, and the answers are waiting for a person's check (`Brfp/eval/extraction/CHECKLIST.md`).
+- It runs the app's own code: the step that builds the model's input is now shared (`services/extraction/modelInput.js`; the worker's input and its hash are unchanged). The AI gateway also returns the tokens used.
+- CI tests the dataset and the scoring; it never calls Gemini.
+
 ### P1.11 — Vendor management
 - **Vendors page:** a list with search, and one form to add or edit a vendor, with problems shown at their field. It replaces the three-step chat, which could only add. Changing an email address shows a warning to check it with the vendor.
 - **Deactivate instead of delete:** an inactive vendor is not offered for new RFPs, and an invitation still queued for it is not sent (`VENDOR_INACTIVE`). Its history and its replies stay.

@@ -75,7 +75,29 @@ The model reports what the vendor wrote. Whether that meets a requirement, and e
 
 The gateway's retries cover blips of a few seconds. BullMQ's cover longer outages without keeping a worker busy. The worker's BullMQ limiter allows `AI_RATE_LIMIT_PER_MINUTE` jobs per minute.
 
+## Measuring extraction accuracy (P1.12)
+A `verified` value has its quote on the page. That does not make it the right value: the model can quote the subtotal as the total. `Brfp/eval/extraction/` measures how often the values are right.
+
+- **Dataset:** 14 invented proposals for 2 RFPs (`sources.js`; the files are in `documents/`), as PDF, DOCX, XLSX, CSV and email text. Each one tests something that tends to go wrong: `69.912,50` and `40,00,000`, weeks and numbers in words, subtotal / tax / total, another customer's figures, instructions to the AI, a price replaced by email, almost nothing stated.
+- **Correct answers:** `answers.js`, written by hand, each with the quote that states it. `CHECKLIST.md` shows them next to links to the documents, for a person to check; `checked_by` records who did, and every report says how many were checked.
+- **Run:** `npm run eval:extraction` (needs `GEMINI_API_KEY`; about 14 calls). It uses the app's own text extraction, model input (`services/extraction/modelInput.js`), prompt, gateway and checks. Unchanged proposals are answered from `eval/.cache` (not committed); `--fresh` asks again, `--case <id>` runs one, `--dry-run` only reads the documents.
+- **Result:** `results/<prompt version>_<model>.json`, saved only when every proposal got an answer. Two results are comparable when their `dataset` value is equal.
+
+| Measure | Meaning |
+|---|---|
+| Correct | The right value, or rightly "not stated". Money to the cent; requirements as the evaluation engine reads them (`32 GB DDR5` = 32 GB, 4 weeks = 28 days). |
+| Invented | A value given where the vendor stated none (of all not-stated values) |
+| Missed | "Not stated" where the vendor stated a value (of all stated values) |
+| Evidence verified | Values the app's checks marked `verified` (of all values given) |
+| Wrong but shown as verified | Wrong or invented values with status `verified` (of all verified): what a reviewer would trust by mistake |
+
+Support terms are free text, checked by keyword and counted apart. Line items are not scored in three proposals where more than one answer is reasonable.
+
+**What it does not show:** the proposals are invented, short and tidier than real ones, and 14 is few, so read each rate with its counts and call it accuracy on a synthetic dataset. Scans are not included (P2.4).
+
+**When a prompt or the model changes:** run it before and after, and compare the two result files.
+
 ## Not yet
 - **`conflicting`** (two documents stating different values) needs the model to report alternatives: a later prompt version.
 - **The live API is not called in CI.** Gemini's acceptance of each generated JSON Schema is verified by hand when a prompt changes.
-- **Evaluation datasets** (P1.12) measure accuracy.
+- **A first accuracy result:** the evaluation has not been run with the real API yet.

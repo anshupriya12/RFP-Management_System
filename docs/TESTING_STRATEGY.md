@@ -84,7 +84,7 @@ Frontend page tests (`frfp/src/pages/*.test.tsx`) mock only `axiosInstance` and 
 - Never claim a test passed unless it ran. Never weaken, skip or delete a test to get a green result.
 - Every bug fix starts by turning its pinned test (or a new failing test) green.
 - Tests must not need real Gemini, SMTP or IMAP credentials, and must not send email.
-- AI quality is measured with evaluation datasets (P1.12, P2.3), not with unit tests. Unit tests check the code around the model: prompts, schema validation, retries and storage.
+- AI quality is measured with evaluation datasets (extraction: P1.12, `npm run eval:extraction`, see `docs/AI_PIPELINE.md`; RAG: P2.3), not with unit tests. `extractionEval.test.js` tests the evaluation itself without the AI: every answer's quote is in its document, a perfect extraction scores 100%, each kind of mistake is counted, and the files match their sources. Unit tests check the code around the model: prompts, schema validation, retries and storage.
 
 ## Not covered yet
 - The IMAP connection and BullMQ itself (Redis) are not exercised. The job handlers and `processEmail` are tested with the queue mocked; the I/O is reworked in P0.7 and P0.8 and tested there.
