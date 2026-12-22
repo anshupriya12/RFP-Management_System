@@ -2,7 +2,7 @@
 
 PostgreSQL 16 (with pgvector, not used yet). The schema is built only by the migrations in `Brfp/migrations/`, and every table has a Sequelize model in `Brfp/src/models/`. `tests/integration/migrations.test.js` fails if the migrated schema and the models differ.
 
-## Tables (after migration 0013)
+## Tables (after migration 0014)
 
 ```mermaid
 erDiagram
@@ -40,7 +40,7 @@ erDiagram
 | `rfp_requirements` | Requirements of an RFP: category, mandatory, `metric_key`, comparator (`>= <= = includes`), target value, unit, source (`ai`/`user`) | Written by the drafting job and the editor (P1.3); `user` rows survive a new AI draft. Deleted with their RFP. |
 | `evaluation_criteria` | Weighted criteria per RFP (`key`, `weight`, `method`, `params`) | One row per RFP and key. `weight` is 0–100 (CHECK `evaluation_criteria_weight_range`); the sum of 100 is checked before approval (P1.3). New RFPs get the five defaults: technical 35, price 30, delivery 15, warranty 10, payment_terms 10. |
 | `rfp_invitations` | One RFP sent to one vendor | See below. |
-| `vendors` | Registered vendors | `vendor_email` is unique. A vendor with invitations cannot be deleted. |
+| `vendors` | Registered vendors | `vendor_email` is unique, also ignoring capitals (index `vendors_vendor_email_lower` on `lower(vendor_email)`). `is_active` (P1.11): vendors are deactivated, never deleted. A vendor with invitations cannot be deleted. |
 | `email_replies` | Emails kept from the mailbox | `message_id` unique; `invitation_id` links to the invitation (null for unexpected senders, unmatched emails and legacy addresses with no vendor record). `match_status` (0008): `matched`, `unmatched` or `sender_mismatch`. `raw_storage_key`: the original `.eml` in file storage (null before P1.5). |
 | `proposals` | One vendor's proposal for one RFP (P1.5) | See below. |
 | `documents` | The parts of a received email: its body and each attachment | See below. |
@@ -54,7 +54,7 @@ erDiagram
 | `mail_ingest_state` | IMAP UID cursor per mailbox | |
 | `ai_calls` | One row per LLM call: purpose, prompt id and version, model, tokens, latency, status, the record it was for | Written by the AI gateway (P1.2). Never holds prompt or output text. |
 | `audit_logs` | Who did what to which record (`before`/`after` JSON, reason) | **Append-only**: trigger `audit_logs_append_only` rejects UPDATE and DELETE for every database user. TRUNCATE is allowed, for test resets. |
-| `conversations`, `ProcurementTemplates` | Vendor chat and template checkboxes | `ProcurementTemplates` is no longer used (P1.3); its data is kept until you confirm dropping it. `conversations` goes with P1.11. |
+| `ProcurementTemplates` | Template checkboxes | No longer used (P1.3); its data is kept until you confirm dropping it. |
 
 ### `procurement_requests`
 - `reference`: `RFP-<year>-<id, at least 4 digits>`, unique. Made from the id, so numbers within a year can have gaps (`services/rfpService.js`).
@@ -79,6 +79,7 @@ erDiagram
 - While any invitation of an RFP is `queued` or `sending`, the RFP cannot be edited (409 `SENDING_IN_PROGRESS`).
 - `outbound_message_id` (unique): the Message-ID of the latest email, chosen by the worker before sending (`<rfp-2026-0012.<invitation id>.<random>@<sender domain>>`, stored without brackets, lowercase). Cleared when the server refuses the email. `error_code` is a short code (`SMTP_REJECTED`, `SMTP_ERROR`…), never the server's text.
 - `reply_token` (unique): 20 hex characters, set when the invitation is created and kept on retries. The email's Reply-To is `<local>+rfp-<token>@<domain>`; a reply sent to that address is matched to this invitation even without reply headers (P1.5), and also after a retried send replaced `outbound_message_id`.
+- `sent_to_email` (P1.11): the address the email went to, saved when the worker claims the invitation. The vendor's address may change later; replies are accepted from either. Migration 0014 filled it with the vendor's address at that time for invitations already sent.
 - **Migrated rows:** 0005 created one `sent` (or `responded`) invitation per address in `sent_vendors` that matches a vendor, ignoring case. These have no Message-ID, because the old list cannot be paired with vendors. Addresses that match no vendor stay only in `sent_vendors`; the migration logs how many.
 
 ### `proposals`
@@ -139,6 +140,7 @@ erDiagram
 | `0011-field-review.js` | `extracted_fields`: `ai_value`, `ai_unit`, `ai_verification`, `reviewed_by_user_id`, `reviewed_at`, `review_note`. Undo is refused once any field has been reviewed. |
 | `0012-evaluations.js` | `evaluations`, `evaluation_results`, `evaluation_scores`. Undo is refused while any evaluation exists. |
 | `0013-decisions.js` | `decisions`. Undo is refused while any decision exists. |
+| `0014-vendor-management.js` | `vendors.is_active`, unique `lower(vendor_email)`, `rfp_invitations.sent_to_email` (+ backfill); drops `conversations` (the old vendor chat). Refused while two vendors' emails differ only in capitals, or a chat holds an email that is not a registered vendor. Undo is refused with an inactive vendor or an invitation sent to an earlier address. |
 
 **Undo rules:** each `down` refuses when it would lose information that exists nowhere else. For 0005 that means:
 - any row in requirements, criteria, `ai_calls` or `audit_logs`;

@@ -195,14 +195,16 @@ RFP APIs (P1.3). Buyers write; evaluators may read (admins always may).
 
 Edits: 409 `DRAFT_IN_PROGRESS` while the AI drafts, 409 `SENDING_IN_PROGRESS` while emails are queued or being sent, 409 `RFP_LOCKED` once sent. Editing an approved RFP returns it to `draft` (audited).
 
-**The invitation email** is built from the database: subject `RFP-2026-0012: <title>`; HTML and plain-text versions with the reference, title, deadline, sections and requirements (never the budget); its own Message-ID; and, unless `MAIL_REPLY_PLUS_ADDRESSING=false`, a `Reply-To` of `<SMTP_USER local part>+rfp-<token>@<domain>`, which identifies the invitation if a mail client drops the reply headers. `error_code` on a failed invitation: `SMTP_REJECTED` (the server refused it: check the address), `SMTP_AUTH_FAILED`, `SMTP_ERROR` (unreachable after 3 attempts), `SEND_UNCERTAIN` (interrupted after handing it to the server: it may have arrived), `RFP_NOT_APPROVED`, `QUEUE_UNAVAILABLE`, `SEND_FAILED`.
+**The invitation email** is built from the database: subject `RFP-2026-0012: <title>`; HTML and plain-text versions with the reference, title, deadline, sections and requirements (never the budget); its own Message-ID; and, unless `MAIL_REPLY_PLUS_ADDRESSING=false`, a `Reply-To` of `<SMTP_USER local part>+rfp-<token>@<domain>`, which identifies the invitation if a mail client drops the reply headers. `error_code` on a failed invitation: `SMTP_REJECTED` (the server refused it: check the address), `SMTP_AUTH_FAILED`, `SMTP_ERROR` (unreachable after 3 attempts), `SEND_UNCERTAIN` (interrupted after handing it to the server: it may have arrived), `RFP_NOT_APPROVED`, `VENDOR_INACTIVE` (deactivated before it was sent), `QUEUE_UNAVAILABLE`, `SEND_FAILED`.
 
 (iii) Sending RFPs: see POST/GET `/rfps/:id/invitations` above (P1.4). `POST /send-email` was removed.
 
-(iv) Vendor APIs (a three-step chat, replaced by a form in P1.11)
-1. GET `/api/v1/start-chat-session` → `data: { conversation_id, step: 0 }` (valid for 10 minutes).
-2. POST `/api/v1/create-vendor` with `{ conversation_id, username }`, then `{ conversation_id, email }` → `data` is the conversation; `data.step` is the next step. A vendor email that already exists: 409 `CONFLICT`, and the conversation stays on the email step. An expired conversation: 410 `SESSION_EXPIRED`.
-3. POST `/api/v1/enter-vendor` with `{ conversation_id, description }` → 201, `data` is the new vendor.
+(iv) Vendor APIs (P1.11, buyers). A vendor is `{ id, vendor_name, vendor_email, description, is_active, createdAt, updatedAt }`.
+1. GET `/api/v1/vendors` → all vendors by name, inactive ones included.
+2. POST `/api/v1/vendors` with `{ vendor_name, vendor_email, description }` → 201. An email already in use, also with other capitals: 409 `EMAIL_TAKEN` (with `errors[]` for `vendor_email`).
+3. PATCH `/api/v1/vendors/:id` with `{ updated_at, ... }` and any of the three fields or `is_active`. `updated_at` is the `updatedAt` you loaded: 409 `VENDOR_CHANGED` if someone changed the vendor since.
+
+Vendors are deactivated, never deleted: an inactive vendor cannot be sent RFPs (409 `VENDOR_INACTIVE`), but its replies to RFPs it already has are still accepted. After an email address changes, replies from the address an RFP was sent to are accepted too.
 
 (v) Analysis APIs
 Get All Procurements

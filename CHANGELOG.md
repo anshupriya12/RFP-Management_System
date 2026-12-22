@@ -4,6 +4,14 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P1.11 — Vendor management
+- **Vendors page:** a list with search, and one form to add or edit a vendor, with problems shown at their field. It replaces the three-step chat, which could only add. Changing an email address shows a warning to check it with the vendor.
+- **Deactivate instead of delete:** an inactive vendor is not offered for new RFPs, and an invitation still queued for it is not sent (`VENDOR_INACTIVE`). Its history and its replies stay.
+- **Address changes keep replies working:** each invitation stores the address it was sent to (`sent_to_email`); replies are accepted from that address and the current one.
+- **Safe:** one vendor per email, ignoring capitals; an edit based on an outdated version gets 409 instead of overwriting; every addition and change is audited (`vendor.create`, `vendor.update`).
+- **API:** `GET` / `POST /vendors`, `PATCH /vendors/:id` (buyers). Removed: `get-all-vendors`, `start-chat-session`, `create-vendor`, `enter-vendor`.
+- **Database:** migration `0014`; drops `conversations`, and is refused while a chat holds an unregistered vendor. The `uuid` dependency is gone.
+
 ### P1.10 — Decision workflow and history
 - **Decide on the evaluation page:** award the recommended proposal, award another ranked one (override), reject all, or rebid. A reason of at least 20 characters is required for an override, a rejection, a rebid, a tie, and a proposal with a mandatory requirement to check by hand. Buyers and admins decide; evaluators read.
 - **Safe by construction:** awards need the latest, up-to-date evaluation; one decision per RFP (unique index), final, saved with the RFP's status and an audit entry or not at all. Afterwards reviews, extractions and evaluations of the RFP are refused (409 `RFP_DECIDED`).
