@@ -50,5 +50,10 @@ Alpha is recommended, 1.3 points ahead: a close result. Bravo is the cheapest bu
 
 **After a decision** the RFP is no longer evaluated and its reviewed values are locked. A vendor email that arrives later is still stored and extracted, but changes neither the decision nor the evaluation it cites.
 
+## Report and "what if" (P2.6)
+- **Printable report** (`/rfps/:id/evaluation/report`, the evaluation page's "Printable report" link): the latest stored evaluation with every calculation written out (nothing collapsed), the requirement results, the disqualified and the not-evaluated proposals with their reasons, and the decision and its reason if one was made. It warns when the evaluation is out of date. The browser's "Print → Save as PDF" makes the PDF; there is no server-side PDF renderer.
+- **What if** (`POST /rfps/:id/evaluations/what-if`, buyers and evaluators; body `{ weights: { technical: 20, price: 60, … } }`): ranks the RFP's current reviewed values twice, with its own weights and with the ones sent, using the same engine, and returns both ranks and totals per proposal and both recommendations. The weights must name exactly the RFP's criteria, each from 0 to 100, adding up to 100 (400 otherwise). Nothing is stored or audited: it changes no evaluation, recommendation or decision, and it also works after a decision. Disqualification does not depend on weights, so a disqualified proposal stays disqualified.
+- Both are calculated by code; the AI is not involved.
+
 ## Changing the engine
 A changed formula is a new `ENGINE_VERSION`; the version is stored with each run. Add a table-driven case to `tests/unit/evaluationEngine.test.js` for every rule.

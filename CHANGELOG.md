@@ -4,6 +4,12 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### P2.6 — Evaluation report and "what if" weights
+- **Printable evaluation report** ("Printable report" on the evaluation page): the ranking, every score with its calculation, requirement results, disqualified and not-evaluated proposals with reasons, and the decision with its reason. "Print / save as PDF" uses the browser; nothing new on the server. It warns when the evaluation is out of date.
+- **"What if the weights were different?"** on the evaluation page: type other weights (they must add up to 100) and see each proposal's rank and points with the RFP's weights and with yours, and whether the recommendation would change. Calculated by the same engine from the same reviewed values; nothing is saved, and the recommendation and the decision do not change.
+- **API:** `POST /rfps/:id/evaluations/what-if` (buyers and evaluators). No database change.
+- The navigation bar is no longer printed (also on the printable RFP).
+
 ### Fix — two mistakes found by the first real accuracy run
 - **Units with extra words:** the evaluation engine reads a known unit followed by other words as that unit, so a vendor's "36 months on-site" now meets "on-site warranty ≥ 3 years" instead of being impossible to compare. Engine `v2`: earlier evaluations show as out of date and can be run again.
 - **Extraction prompt v2** (`extract_proposal@v2`): asks for the bare unit of each requirement ("months", not "months on-site"), and keeps a warranty out of support terms unless support or maintenance (helpdesk, hours, response times, SLA) is stated. v1 is kept, and proposals already extracted with it keep their values.
