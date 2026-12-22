@@ -361,6 +361,25 @@ describe('the sender check', () => {
     expect(emailQueue.add).not.toHaveBeenCalled();
   });
 
+  test('after the vendor’s address changes, both the old and the new one are accepted', async () => {
+    await invitation.update({ sent_to_email: 'acme@old-domain.example' });
+    await acme.update({ vendor_email: 'sales@new-domain.example', is_active: false });
+    expect(await ingestEmail(await email({ from: 'acme@old-domain.example' }))).toBe('stored');
+    expect(await ingestEmail(await email({ from: 'sales@new-domain.example' }))).toBe('stored');
+    expect(await ingestEmail(await email({ from: 'x@other.example' }))).toBe('sender_mismatch');
+    expect(await Proposal.count()).toBe(1); // both belong to the same vendor's proposal
+  });
+
+  test('legacy: a reply from the address the RFP went to still finds the vendor', async () => {
+    await invitation.update({ outbound_message_id: null, reply_token: null, sent_to_email: 'Sales@acme.example' });
+    await acme.update({ vendor_email: 'sales@new-domain.example' });
+    await rfp.update({ sent_vendors: ['sales@acme.example'], email_message_id: ['<old-1@buyer.example>'] });
+    expect(
+      await ingestEmail(await email({ to: 'buyer@company.example', inReplyTo: 'old-1@buyer.example' }))
+    ).toBe('stored');
+    expect((await Proposal.findOne()).vendor_id).toBe(acme.id);
+  });
+
   test('on a public mail domain, a different address is not accepted', async () => {
     await acme.update({ vendor_email: 'acme.sales@gmail.com' });
     expect(await ingestEmail(await email({ from: 'someone.else@gmail.com' }))).toBe(

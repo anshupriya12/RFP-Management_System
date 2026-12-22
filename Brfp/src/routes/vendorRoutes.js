@@ -1,15 +1,19 @@
+const router = require('express').Router();
 const vendorController = require('../controllers/vendorController');
 const validate = require('../middleware/validate');
-const { createVendorBody, enterVendorBody } = require('../validators/vendor');
-const router = require('express').Router();
 const { requireRole } = require('../middleware/auth');
+const { vendorIdParams, createVendorBody, updateVendorBody } = require('../validators/vendor');
 
-// Who may use these routes (admins always may). Login itself is checked in app.js.
+// Buyers manage vendors (admins always may). Login itself is checked in app.js.
 const canUse = requireRole('buyer');
 
-router.post('/create-vendor', canUse, validate({ body: createVendorBody }), vendorController.createVendor);
-router.get('/start-chat-session', canUse, vendorController.startChat);
-router.post('/enter-vendor', canUse, validate({ body: enterVendorBody }), vendorController.enterVendor);
-router.get('/get-all-vendors', canUse, vendorController.getAllVendors);
+router.get('/vendors', canUse, vendorController.list);
+router.post('/vendors', canUse, validate({ body: createVendorBody }), vendorController.create);
+router.patch(
+  '/vendors/:id',
+  canUse,
+  validate({ params: vendorIdParams, body: updateVendorBody }),
+  vendorController.update
+);
 
 module.exports = router;

@@ -18,7 +18,6 @@ jest.mock('@google/genai', () => ({
 jest.mock('../../src/models/AiCall', () => ({ create: jest.fn(async () => ({ id: 1 })), update: jest.fn() }));
 process.env.GEMINI_API_KEY = 'test-key';
 jest.mock('../../src/models/vendorModel', () => ({ findAll: jest.fn(), findOne: jest.fn(), create: jest.fn() }));
-jest.mock('../../src/models/conversationModel', () => ({ findOne: jest.fn(), create: jest.fn() }));
 jest.mock('../../src/queue/draftQueue', () => ({ queueDraft: jest.fn() }));
 // The models are plain mocks here, so the associations between them are skipped.
 jest.mock('../../src/models/index', () => ({}));
@@ -50,7 +49,7 @@ describe('internal errors', () => {
   test('return a generic 500 with a request id, and log the details instead', async () => {
     Vendor.findAll.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.5:5432'));
 
-    const res = await buyer.get('/api/v1/get-all-vendors');
+    const res = await buyer.get('/api/v1/vendors');
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({
@@ -103,7 +102,8 @@ describe('framework errors', () => {
 });
 
 describe('validation on every route that takes input', () => {
-  const UUID = '00000000-0000-4000-8000-000000000000';
+  const vendor = { vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' };
+  const updated_at = '2026-12-22T10:00:00.000Z';
   test.each([
     ['post', '/api/v1/rfps', { request: '   ' }, 'request'],
     ['post', '/api/v1/rfps', { request: 'x'.repeat(5001) }, 'request'],
@@ -121,9 +121,15 @@ describe('validation on every route that takes input', () => {
     ['post', '/api/v1/rfps/1/invitations', { vendor_ids: [-1] }, 'vendor_ids.0'],
     ['get', '/api/v1/get-procurements/abc', undefined, 'procurementRequestId'],
     ['get', '/api/v1/get-procurements/0', undefined, 'procurementRequestId'],
-    ['post', '/api/v1/create-vendor', { conversation_id: 'not-a-uuid' }, 'conversation_id'],
-    ['post', '/api/v1/create-vendor', { conversation_id: UUID, email: 'nope' }, 'email'],
-    ['post', '/api/v1/enter-vendor', { conversation_id: UUID }, 'description'],
+    ['post', '/api/v1/vendors', { ...vendor, vendor_name: '  ' }, 'vendor_name'],
+    ['post', '/api/v1/vendors', { ...vendor, vendor_name: 'Acme\r\nBcc: x' }, 'vendor_name'],
+    ['post', '/api/v1/vendors', { ...vendor, vendor_email: 'nope' }, 'vendor_email'],
+    ['post', '/api/v1/vendors', { ...vendor, vendor_email: 'a@x.example\r\nBcc: b@x.example' }, 'vendor_email'],
+    ['post', '/api/v1/vendors', { ...vendor, description: undefined }, 'description'],
+    ['patch', '/api/v1/vendors/abc', { updated_at, vendor_name: 'B' }, 'id'],
+    ['patch', '/api/v1/vendors/1', { vendor_name: 'B' }, 'updated_at'],
+    ['patch', '/api/v1/vendors/1', { updated_at }, 'body'],
+    ['patch', '/api/v1/vendors/1', { updated_at, is_active: 'no' }, 'is_active'],
   ])('%s %s %j → 400 on %s', async (method, url, body, field) => {
     const res = await buyer[method](url).send(body);
 

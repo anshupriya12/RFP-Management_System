@@ -194,7 +194,7 @@ test('the sending panel appears only once the RFP is approved', async () => {
   unmount();
 
   vi.mocked(axiosInstance.get).mockImplementation(async (url: string) => {
-    if (url === '/api/v1/get-all-vendors') return { data: { data: [] } };
+    if (url === '/api/v1/vendors') return { data: { data: [] } };
     if (url === '/api/v1/rfps/7/invitations') return { data: { data: [] } };
     return reply(rfp({ status: 'approved', approval_problems: [], open_questions: [] }));
   });
@@ -208,7 +208,7 @@ test('the sending panel appears only once the RFP is approved', async () => {
 
 test('received proposals are shown once the RFP has been sent', async () => {
   vi.mocked(axiosInstance.get).mockImplementation(async (url: string) => {
-    if (url === '/api/v1/get-all-vendors') return { data: { data: [] } };
+    if (url === '/api/v1/vendors') return { data: { data: [] } };
     if (url === '/api/v1/rfps/7/invitations') return { data: { data: [] } };
     if (url === '/api/v1/rfps/7/proposals') return { data: { data: [] } };
     return reply(rfp({ status: 'sent', approval_problems: [], open_questions: [] }));

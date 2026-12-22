@@ -7,7 +7,4 @@ module.exports = {
   clearMocks: true,
   globalSetup: '<rootDir>/tests/support/integrationGlobalSetup.js',
   setupFiles: ['<rootDir>/tests/support/integrationEnv.js'],
-  moduleNameMapper: {
-    '^uuid$': '<rootDir>/tests/support/uuid.js',
-  },
 };

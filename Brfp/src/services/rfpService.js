@@ -1,5 +1,5 @@
 // RFP records: creation (with a reference number) and finding a vendor's invitation.
-const { QueryTypes, where, fn, col } = require('sequelize');
+const { Op, QueryTypes, where, fn, col } = require('sequelize');
 const { sequelize } = require('../config/db');
 const ProcurementRequest = require('../models/procurementRequest');
 const RfpInvitation = require('../models/RfpInvitation');
@@ -62,12 +62,17 @@ async function createRfp({ userPrompt, templateFields = {}, sections, createdBy,
   });
 }
 
-// The invitation of `rfpId` sent to the vendor with this address, or null.
+// The invitation of `rfpId` sent to this address, or to the vendor that has it now, or null.
 async function findInvitation(rfpId, email) {
   if (!email) return null;
+  const address = email.trim().toLowerCase();
+  const sentThere = await RfpInvitation.findOne({
+    where: { [Op.and]: [{ rfp_id: rfpId }, where(fn('lower', col('sent_to_email')), address)] },
+  });
+  if (sentThere) return sentThere;
   const vendors = await Vendor.findAll({
     attributes: ['id'],
-    where: where(fn('lower', col('vendor_email')), email.trim().toLowerCase()),
+    where: where(fn('lower', col('vendor_email')), address),
   });
   if (!vendors.length) return null;
   return RfpInvitation.findOne({ where: { rfp_id: rfpId, vendor_id: vendors.map((v) => v.id) } });

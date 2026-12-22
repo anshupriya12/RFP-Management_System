@@ -37,6 +37,8 @@ const RfpInvitation = sequelize.define(
       allowNull: true,
       unique: 'rfp_invitations_reply_token_key',
     },
+    // The address it was sent to: the vendor's address may change later (P1.11).
+    sent_to_email: { type: DataTypes.STRING, allowNull: true },
     sent_at: { type: DataTypes.DATE, allowNull: true },
     error_code: { type: DataTypes.STRING, allowNull: true },
   },

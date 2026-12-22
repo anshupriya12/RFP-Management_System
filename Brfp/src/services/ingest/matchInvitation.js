@@ -3,7 +3,8 @@
 //   2. it was sent to an invitation's "+rfp-<token>" reply address (survives mail clients that
 //      drop the reply headers, and vendors who write a new email instead of replying);
 //   3. legacy: the RFP's old email_message_id list, for RFPs sent before P1.4.
-// Then the sender is checked against the vendor (utils/emailParsing.acceptedSender).
+// Then the sender is checked against the vendor (utils/emailParsing.acceptedSender): the
+// address the RFP was sent to, or the vendor's address now if it changed since (P1.11).
 //
 // Returns null when nothing matches, or
 //   { rfpId, invitation (or null for a legacy address without a vendor record), senderAccepted, via }.
@@ -19,7 +20,7 @@ async function byInvitation(invitation, from, via) {
   return {
     rfpId: invitation.rfp_id,
     invitation,
-    senderAccepted: acceptedSender(from, [vendor?.vendor_email]) !== null,
+    senderAccepted: acceptedSender(from, [invitation.sent_to_email, vendor?.vendor_email]) !== null,
     via,
   };
 }

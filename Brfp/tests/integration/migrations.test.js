@@ -83,7 +83,7 @@ beforeAll(async () => {
   await recreateDatabases([SYNC_DB, MIGRATED_DB, PARTIAL_DB, BACKFILL_DB]);
 
   ({ sequelize: syncDb } = require('../../src/config/db'));
-  ['vendorModel', 'conversationModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
+  ['vendorModel', 'EmailReply', 'MailIngestState', 'User', 'Session', 'procurementRequest', 'templateModal',
    'RfpRequirement', 'EvaluationCriterion', 'RfpInvitation', 'AiCall', 'AuditLog', 'Proposal', 'Document', 'DocumentPage', 'ProposalExtraction', 'ExtractedField', 'Evaluation', 'EvaluationResult', 'EvaluationScore', 'Decision', 'index'].forEach((m) =>
     require(`../../src/models/${m}`)
   );
@@ -137,7 +137,9 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
   await createMigrator(syncDb).up({ to: '0001-baseline.js' });
   await syncDb.query('DROP TABLE "SequelizeMeta"');
 
-  await Vendor.create({ vendor_name: 'Acme', vendor_email: 'sales@acme.example', description: 'IT' });
+  // In SQL: the model already has columns the old table does not.
+  await syncDb.query(`INSERT INTO vendors (vendor_name, vendor_email, description, "createdAt", "updatedAt")
+    VALUES ('Acme', 'sales@acme.example', 'IT', now(), now())`);
   await syncDb.query(`
     INSERT INTO email_replies (vendor_email, subject, body, received_at, "createdAt", "updatedAt")
     VALUES ('sales@acme.example', 'Re: RFP', 'Our offer', now(), now(), now()),
@@ -159,6 +161,7 @@ test('a database built by the app before P0.6 is adopted, and its data is kept',
     '0011-field-review.js',
     '0012-evaluations.js',
     '0013-decisions.js',
+    '0014-vendor-management.js',
   ]);
   expect(await Vendor.count()).toBe(1);
   const replies = await syncDb.query('SELECT id, message_id FROM email_replies ORDER BY id', {
@@ -202,7 +205,7 @@ test('undoing the baseline is refused while tables hold data', async () => {
   await expect(migrator.down({ to: 0 })).rejects.toThrow(/Refusing to undo the baseline: table "\w+" has \d+ row/);
 
   expect(await Vendor.count()).toBe(1);
-  // 0013 to 0002 were undone before the baseline refused; up() puts them back.
+  // 0014 to 0002 were undone before the baseline refused; up() puts them back.
   expect((await migrator.executed()).map((m) => m.name)).toEqual(['0001-baseline.js']);
   await migrator.up();
   expect(await schemaOf(syncDb)).toEqual(await schemaOf(migratedDb));
@@ -468,5 +471,54 @@ describe('0005 data model v2', () => {
     expect(await tablesIn(db)).not.toContain('decisions');
     await migrator.up();
     await db.query(`DELETE FROM users WHERE id = ${userId}`);
+  });
+
+  test('0014: vendors stay active, sent invitations get the address they went to', async () => {
+    expect(await select('SELECT DISTINCT is_active FROM vendors')).toEqual([{ is_active: true }]);
+    expect(await select('SELECT vendor_id, sent_to_email FROM rfp_invitations ORDER BY vendor_id')).toEqual([
+      { vendor_id: 1, sent_to_email: 'sales@acme.example' },
+      { vendor_id: 2, sent_to_email: 'RFP@Globex.example' },
+    ]);
+    expect(await tablesIn(db)).not.toContain('conversations');
+    await expect(
+      db.query(`INSERT INTO vendors (id, vendor_name, vendor_email, description, "createdAt", "updatedAt") VALUES (50, 'X', 'SALES@acme.example', 'x', now(), now())`)
+    ).rejects.toMatchObject({ parent: { constraint: 'vendors_vendor_email_lower' } });
+  });
+
+  test('0014: refused, changing nothing, while emails clash or a chat holds an unregistered vendor', async () => {
+    const migrator = createMigrator(db);
+    await migrator.down({ to: '0014-vendor-management.js' });
+    const vendor = (email) =>
+      db.query(`INSERT INTO vendors (id, vendor_name, vendor_email, description, "createdAt", "updatedAt") VALUES (50, 'X', '${email}', 'x', now(), now())`);
+    const chat = (uuid, email) =>
+      db.query(`INSERT INTO conversations (conversation_id, step, vendor_name, vendor_email, "createdAt", "updatedAt")
+        VALUES ('00000000-0000-4000-8000-00000000000${uuid}', 2, 'X', ${email ? `'${email}'` : 'NULL'}, now(), now())`);
+
+    await vendor('SALES@acme.example');
+    await expect(migrator.up()).rejects.toThrow(/same email apart from capitals: ids \(1, 50\)/);
+    await db.query(`DELETE FROM vendors WHERE vendor_email = 'SALES@acme.example'`);
+
+    await chat(1, 'New@vendor.example');
+    await chat(2, 'rfp@globex.example'); // finished: registered, with other capitals
+    await chat(3, null); // stopped after the name
+    await expect(migrator.up()).rejects.toThrow(/conversations has 1 unfinished chat/);
+    expect(await select('SELECT count(*)::int AS n FROM conversations')).toEqual([{ n: 3 }]);
+
+    await db.query(`DELETE FROM conversations WHERE vendor_email = 'New@vendor.example'`);
+    await migrator.up();
+    expect(await tablesIn(db)).not.toContain('conversations');
+  });
+
+  test('0014: undo is refused when it would forget an inactive vendor or an earlier address', async () => {
+    const migrator = createMigrator(db);
+    const undo = () => migrator.down({ to: '0014-vendor-management.js' });
+    await db.query('UPDATE vendors SET is_active = false WHERE id = 1');
+    await expect(undo()).rejects.toThrow(/1 inactive vendor\(s\), 0 invitation/);
+    await db.query(`UPDATE vendors SET is_active = true, vendor_email = 'new@acme.example' WHERE id = 1`);
+    await expect(undo()).rejects.toThrow(/0 inactive vendor\(s\), 1 invitation/);
+    await db.query(`UPDATE vendors SET vendor_email = 'sales@acme.example' WHERE id = 1`);
+    await undo();
+    expect(await tablesIn(db)).toContain('conversations');
+    await migrator.up();
   });
 });

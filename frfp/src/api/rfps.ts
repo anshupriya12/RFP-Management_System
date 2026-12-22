@@ -77,6 +77,7 @@ export interface Invitation {
   vendor: { id: number; name: string; email: string };
   status: InvitationStatus;
   error_code: string | null;
+  sent_to_email: string | null; // the vendor's address may have changed since
   sent_at: string | null;
 }
 

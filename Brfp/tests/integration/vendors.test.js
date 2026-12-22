@@ -1,18 +1,22 @@
-// Vendor registration round-trip against a real PostgreSQL database.
-// The chat-style flow is replaced by a validated form in roadmap task P1.11;
-// these tests describe today's behaviour so that replacement can be checked against it.
-
-
+// Vendor management (P1.11) against the real database: adding, editing, deactivating, emails
+// that differ only in capitals, simultaneous edits, and the audit trail.
 const app = require('../../src/app');
 const { closeSessionStore } = require('../../src/config/session');
+const { sequelize } = require('../../src/config/db');
+const Vendor = require('../../src/models/vendorModel');
+const AuditLog = require('../../src/models/AuditLog');
 const { loginAs } = require('../support/integrationAuth');
 
+// Each test starts from emptied tables, which is slow on a busy disk.
+jest.setTimeout(30000);
+
+const acme = {
+  vendor_name: 'Acme Supplies',
+  vendor_email: 'sales@acme.example',
+  description: 'Laptops and monitors',
+};
 // A logged-in buyer (logs in again after each truncate, which also empties users and sessions).
 let buyer;
-const { sequelize } = require('../../src/config/db');
-const Conversation = require('../../src/models/conversationModel');
-
-// The schema is built by the migrations in tests/support/integrationGlobalSetup.js.
 
 beforeEach(async () => {
   await sequelize.truncate({ cascade: true, restartIdentity: true });
@@ -24,97 +28,130 @@ afterAll(async () => {
   await sequelize.close();
 });
 
-async function registerVendor({ name, email, description }) {
-  const start = await buyer.get('/api/v1/start-chat-session');
-  const conversation_id = start.body.data.conversation_id;
-  const steps = [{ username: name }, { email }, { description }];
-  const responses = [];
-  for (const body of steps) {
-    responses.push(await buyer.post('/api/v1/create-vendor').send({ conversation_id, ...body }));
-  }
-  const entered = await buyer
-    .post('/api/v1/enter-vendor')
-    .send({ conversation_id, description });
-  return { conversation_id, responses, entered };
-}
+const add = (over = {}) => buyer.post('/api/v1/vendors').send({ ...acme, ...over });
+const change = (vendor, body) =>
+  buyer.patch(`/api/v1/vendors/${vendor.id}`).send({ updated_at: vendor.updatedAt, ...body });
+const audits = () => AuditLog.findAll({ order: [['id', 'ASC']], raw: true });
 
-test('a vendor registered through the chat appears in the vendor list', async () => {
-  const { responses, entered } = await registerVendor({
-    name: 'Acme Supplies',
-    email: 'sales@acme.example',
-    description: 'Laptops and monitors',
-  });
+test('an added vendor is trimmed, active, listed by name and audited', async () => {
+  await add({ vendor_name: 'zeta', vendor_email: 'z@zeta.example' });
+  const res = await add({ vendor_name: '  Acme Supplies ', vendor_email: ' sales@acme.example ' });
+  expect(res.status).toBe(201);
+  expect(res.body.data).toMatchObject({ ...acme, is_active: true });
 
-  expect(responses.map((r) => r.body.data.step)).toEqual([1, 2, 3]);
-  expect(entered.status).toBe(201);
-  expect(entered.body).toMatchObject({ success: true, message: 'Vendor created', data: { vendor_email: 'sales@acme.example' } });
-
-  const list = await buyer.get('/api/v1/get-all-vendors');
+  const list = await buyer.get('/api/v1/vendors');
   expect(list.status).toBe(200);
-  expect(list.body.success).toBe(true);
-  expect(list.body.data).toHaveLength(1);
-  expect(list.body.data[0]).toMatchObject({
-    vendor_name: 'Acme Supplies',
-    vendor_email: 'sales@acme.example',
-    description: 'Laptops and monitors',
+  expect(list.body.data.map((v) => v.vendor_name)).toEqual(['Acme Supplies', 'zeta']);
+
+  const me = (await buyer.get('/api/v1/auth/me')).body.data;
+  expect((await audits())[1]).toMatchObject({
+    action: 'vendor.create',
+    actor_user_id: me.id,
+    entity_type: 'vendor',
+    entity_id: res.body.data.id,
+    after: { ...acme, is_active: true },
   });
 });
 
-test('create-vendor rejects an unknown conversation', async () => {
-  const res = await buyer
-    .post('/api/v1/create-vendor')
-    .send({ conversation_id: '00000000-0000-4000-8000-000000000000', username: 'x' });
-  expect(res.status).toBe(404);
+test('an edit saves and audits only what changed; saving the same values records nothing', async () => {
+  const vendor = (await add()).body.data;
+  const res = await change(vendor, {
+    vendor_name: acme.vendor_name,
+    vendor_email: 'tenders@acme.example',
+  });
+  expect(res.status).toBe(200);
+  expect(res.body.data).toMatchObject({ ...acme, vendor_email: 'tenders@acme.example' });
+  expect((await audits())[1]).toMatchObject({
+    action: 'vendor.update',
+    before: { vendor_email: 'sales@acme.example' },
+    after: { vendor_email: 'tenders@acme.example' },
+  });
+  expect(Object.keys((await audits())[1].after)).toEqual(['vendor_email']);
+
+  expect((await change(res.body.data, { vendor_name: acme.vendor_name })).status).toBe(200);
+  expect(await AuditLog.count()).toBe(2);
 });
 
-test('a duplicate email answers 409 and keeps the conversation on the email step', async () => {
-  await registerVendor({ name: 'Acme', email: 'dup@acme.example', description: 'First' });
-
-  const start = await buyer.get('/api/v1/start-chat-session');
-  const conversation_id = start.body.data.conversation_id;
-  await buyer.post('/api/v1/create-vendor').send({ conversation_id, username: 'Other' });
-  const res = await buyer
-    .post('/api/v1/create-vendor')
-    .send({ conversation_id, email: 'dup@acme.example' });
-
-  expect(res.status).toBe(409);
-  expect(res.body).toMatchObject({ success: false, code: 'CONFLICT', message: 'A vendor with this email already exists' });
-
-  // The next answer is still treated as the email.
-  const retry = await buyer.post('/api/v1/create-vendor').send({ conversation_id, email: 'new@acme.example' });
-  expect(retry.status).toBe(200);
-  expect(retry.body.data).toMatchObject({ step: 2, vendor_email: 'new@acme.example' });
+test('deactivating and reactivating keep the vendor', async () => {
+  const vendor = (await add()).body.data;
+  const off = await change(vendor, { is_active: false });
+  expect(off.body.data).toMatchObject({ ...acme, is_active: false });
+  const on = await change(off.body.data, { is_active: true });
+  expect(on.body.data.is_active).toBe(true);
+  expect((await audits()).map((a) => a.after.is_active)).toEqual([true, false, true]);
 });
 
-test('an expired chat session answers 410', async () => {
-  const start = await buyer.get('/api/v1/start-chat-session');
-  const conversation_id = start.body.data.conversation_id;
-  await Conversation.update({ expires_at: new Date(Date.now() - 1000) }, { where: { conversation_id } });
-
-  const res = await buyer.post('/api/v1/create-vendor').send({ conversation_id, username: 'Late' });
-
-  expect(res.status).toBe(410);
-  expect(res.body).toMatchObject({ success: false, code: 'SESSION_EXPIRED' });
-});
-
-test('two chats finishing with the same email: the second gets 409, not a 500', async () => {
-  // Both conversations pass the email step before either is completed, so the
-  // database's unique constraint is what stops the duplicate.
-  const start = async () => (await buyer.get('/api/v1/start-chat-session')).body.data.conversation_id;
-  const a = await start();
-  const b = await start();
-  for (const id of [a, b]) {
-    await buyer.post('/api/v1/create-vendor').send({ conversation_id: id, username: 'Acme' });
-    await buyer.post('/api/v1/create-vendor').send({ conversation_id: id, email: 'race@acme.example' });
+test('an email that differs only in capitals is taken, when adding and when editing', async () => {
+  await add();
+  const second = (await add({ vendor_email: 'rfp@globex.example' })).body.data;
+  for (const res of [
+    await add({ vendor_email: 'SALES@Acme.example' }),
+    await change(second, { vendor_email: 'Sales@ACME.example' }),
+  ]) {
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({
+      code: 'EMAIL_TAKEN',
+      message: 'A vendor with this email already exists',
+      errors: [{ field: 'vendor_email' }],
+    });
+    expect(JSON.stringify(res.body)).not.toMatch(/Sequelize|unique|vendors_vendor_email/i);
   }
+  expect(await AuditLog.count()).toBe(2);
 
-  const first = await buyer.post('/api/v1/enter-vendor').send({ conversation_id: a, description: 'IT' });
-  const second = await buyer.post('/api/v1/enter-vendor').send({ conversation_id: b, description: 'IT' });
+  // Its own address with other capitals is not a clash.
+  expect((await change(second, { vendor_email: 'RFP@globex.example' })).status).toBe(200);
+});
 
-  expect(first.status).toBe(201);
-  expect(second.status).toBe(409);
-  expect(second.body).toMatchObject({ success: false, code: 'CONFLICT' });
-  expect(JSON.stringify(second.body)).not.toMatch(/Sequelize|unique|vendors_vendor_email/i);
+test('two people adding the same address at once: one gets 409', async () => {
+  const results = await Promise.all([add(), add({ vendor_email: 'SALES@acme.example' })]);
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+  expect(await Vendor.count()).toBe(1);
+});
+
+test('two people editing the same version: the second is told, and overwrites nothing', async () => {
+  const vendor = (await add()).body.data;
+  const results = await Promise.all([
+    change(vendor, { description: 'Printers' }),
+    change(vendor, { description: 'Desks' }),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(results.find((r) => r.status === 409).body.code).toBe('VENDOR_CHANGED');
+  const saved = results.find((r) => r.status === 200).body.data.description;
+  expect((await Vendor.findByPk(vendor.id)).description).toBe(saved);
+});
+
+test('an edit that arrives while another is being saved waits for it, then gets 409', async () => {
+  const vendor = (await add()).body.data;
+  const other = await sequelize.transaction();
+  let waiting;
+  try {
+    await Vendor.update(
+      { description: 'Printers' },
+      { where: { id: vendor.id }, transaction: other }
+    );
+    waiting = change(vendor, { description: 'Desks' }).then((res) => res); // sends it now
+    await new Promise((resolve) => setTimeout(resolve, 500)); // it has reached the locked row
+  } finally {
+    await other.commit();
+  }
+  expect((await waiting).body.code).toBe('VENDOR_CHANGED');
+  expect((await Vendor.findByPk(vendor.id)).description).toBe('Printers');
+});
+
+test('an unknown vendor: 404; unknown fields: 400', async () => {
+  expect((await change({ id: 999, updatedAt: new Date() }, { vendor_name: 'X' })).status).toBe(404);
+  expect((await add({ id: 5 })).status).toBe(400);
+});
+
+test('if the audit entry cannot be written, the change is not saved', async () => {
+  const vendor = (await add()).body.data;
+  const spy = jest.spyOn(AuditLog, 'create').mockRejectedValueOnce(new Error('disk full'));
+  try {
+    expect((await change(vendor, { vendor_email: 'evil@x.example' })).status).toBe(500);
+  } finally {
+    spy.mockRestore();
+  }
+  expect((await Vendor.findByPk(vendor.id)).vendor_email).toBe('sales@acme.example');
 });
 
 test('replies for an unknown procurement request: an empty list', async () => {

@@ -129,7 +129,7 @@ describe('session', () => {
 
     const loginWithoutHeader = await request(app).post('/api/v1/auth/login').send({ email: 'buyer@test.example', password: PASSWORD });
     expect(loginWithoutHeader.status).toBe(403);
-    expect((await buyer.get('/api/v1/get-all-vendors')).status).toBe(200); // GET needs no header
+    expect((await buyer.get('/api/v1/vendors')).status).toBe(200); // GET needs no header
   });
 });
 
@@ -137,10 +137,9 @@ describe('who may use which route', () => {
   // Every API route. "allowed" roles must get past the permission check without an error
   // (200, or a 400/404 for the empty body); all others get 403.
   const ROUTES = [
-    ['get', '/api/v1/get-all-vendors', ['buyer']],
-    ['get', '/api/v1/start-chat-session', ['buyer']],
-    ['post', '/api/v1/create-vendor', ['buyer']],
-    ['post', '/api/v1/enter-vendor', ['buyer']],
+    ['get', '/api/v1/vendors', ['buyer']],
+    ['post', '/api/v1/vendors', ['buyer']],
+    ['patch', '/api/v1/vendors/1', ['buyer']],
     ['post', '/api/v1/rfps', ['buyer']],
     ['get', '/api/v1/rfps', ['buyer', 'evaluator']],
     ['get', '/api/v1/rfps/1', ['buyer', 'evaluator']],
@@ -226,7 +225,7 @@ describe('user management (admin)', () => {
     const res = await admin.patch(`/api/v1/users/${buyerId}`).send({ active: false });
 
     expect(res.status).toBe(200);
-    expect((await buyer.get('/api/v1/get-all-vendors')).status).toBe(401);
+    expect((await buyer.get('/api/v1/vendors')).status).toBe(401);
     expect((await login('buyer@test.example')).status).toBe(401);
     expect((await admin.get('/api/v1/auth/me')).status).toBe(200);
   });
@@ -238,9 +237,9 @@ describe('user management (admin)', () => {
 
     await admin.patch(`/api/v1/users/${id}`).send({ role: 'evaluator' });
 
-    expect((await user.get('/api/v1/get-all-vendors')).status).toBe(401); // sessions ended
+    expect((await user.get('/api/v1/vendors')).status).toBe(401); // sessions ended
     const again = await loginAs(app, 'evaluator', 'buyer@test.example');
-    expect((await again.get('/api/v1/get-all-vendors')).status).toBe(403);
+    expect((await again.get('/api/v1/vendors')).status).toBe(403);
     expect((await again.get('/api/v1/get-procurements')).status).toBe(200);
   });
 

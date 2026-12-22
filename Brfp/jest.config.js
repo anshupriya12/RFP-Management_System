@@ -4,7 +4,4 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/tests/unit'],
   clearMocks: true,
-  moduleNameMapper: {
-    '^uuid$': '<rootDir>/tests/support/uuid.js',
-  },
 };

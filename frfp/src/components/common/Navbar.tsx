@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/useAuth';
 import { canOpen, homeFor } from '../../auth/roles';
 
 const ALL_ITEMS = [
-  { item: 'Add Vendor', path: '/' },
+  { item: 'Vendors', path: '/' },
   { item: 'RFPs', path: '/create-request' },
   { item: 'Analysis', path: '/analysis' },
 ];

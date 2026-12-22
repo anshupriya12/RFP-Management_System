@@ -98,7 +98,7 @@ test('an evaluator sees only Analysis, and pages for buyers send them there', as
   await waitFor(() => expect(router.state.location.pathname).toBe('/analysis'));
   expect(await screen.findByText('Eve Evaluator', { exact: false })).toBeInTheDocument();
   expect(screen.getByText('Analysis')).toBeInTheDocument();
-  expect(screen.queryByText('Add Vendor')).not.toBeInTheDocument();
+  expect(screen.queryByText('Vendors')).not.toBeInTheDocument();
   expect(screen.queryByText('Create Request')).not.toBeInTheDocument();
 });
 

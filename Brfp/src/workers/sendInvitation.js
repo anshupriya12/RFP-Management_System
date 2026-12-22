@@ -52,8 +52,16 @@ async function claim(invitationId) {
       return { skipped: 'rfp_not_approved' };
     }
     const vendor = await Vendor.findByPk(invitation.vendor_id, { transaction });
+    // Deactivated while the invitation was queued (P1.11).
+    if (!vendor.is_active) {
+      await invitation.update({ status: 'failed', error_code: 'VENDOR_INACTIVE' }, { transaction });
+      return { skipped: 'vendor_inactive' };
+    }
     const messageId = newMessageId(rfp, invitation.id, mailConfig().from);
-    await invitation.update({ status: 'sending', outbound_message_id: normalizeMessageId(messageId) }, { transaction });
+    await invitation.update(
+      { status: 'sending', outbound_message_id: normalizeMessageId(messageId), sent_to_email: vendor.vendor_email },
+      { transaction }
+    );
     return { invitation, vendor, messageId };
   });
 }

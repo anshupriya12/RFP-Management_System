@@ -7,9 +7,9 @@ import InvitationsPanel, { INVITATION_POLL_MS } from './InvitationsPanel';
 vi.mock('../../api/axiosInstance', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 
 const VENDORS = [
-  { id: 5, vendor_name: 'Acme', vendor_email: 'sales@acme.example' },
-  { id: 6, vendor_name: 'Globex', vendor_email: 'rfp@globex.example' },
-  { id: 8, vendor_name: 'Initech', vendor_email: 'buy@initech.example' },
+  { id: 5, vendor_name: 'Acme', vendor_email: 'sales@acme.example', is_active: true },
+  { id: 6, vendor_name: 'Globex', vendor_email: 'rfp@globex.example', is_active: true },
+  { id: 8, vendor_name: 'Initech', vendor_email: 'buy@initech.example', is_active: true },
 ];
 const inv = (vendorId: number, over: Partial<Invitation> = {}): Invitation => {
   const v = VENDORS.find((x) => x.id === vendorId)!;
@@ -18,6 +18,7 @@ const inv = (vendorId: number, over: Partial<Invitation> = {}): Invitation => {
     vendor: { id: v.id, name: v.vendor_name, email: v.vendor_email },
     status: 'queued',
     error_code: null,
+    sent_to_email: null,
     sent_at: null,
     ...over,
   };
@@ -30,7 +31,7 @@ const post = vi.mocked(axiosInstance.post);
 beforeEach(() => {
   invitations = [[]];
   get.mockReset().mockImplementation(async (url: string) => {
-    if (url === '/api/v1/get-all-vendors') return { data: { data: VENDORS } };
+    if (url === '/api/v1/vendors') return { data: { data: VENDORS } };
     // Each request for the statuses returns the next prepared list (the last one repeats).
     const next = invitations.length > 1 ? invitations.shift()! : invitations[0];
     return { data: { data: next } };
@@ -122,6 +123,27 @@ test('failed vendors can be retried in one click', async () => {
   expect(await screen.findByText('Every vendor has been sent this RFP.')).toBeInTheDocument();
 });
 
+test('an inactive vendor is not offered or retried; a changed address shows where it went', async () => {
+  get.mockImplementation(async (url: string) =>
+    url === '/api/v1/vendors'
+      ? { data: { data: VENDORS.map((v) => ({ ...v, is_active: v.id === 5 })) } }
+      : {
+          data: {
+            data: [
+              inv(6, { status: 'failed', error_code: 'VENDOR_INACTIVE' }),
+              inv(8, { status: 'sent', sent_to_email: 'old@initech.example' }),
+            ],
+          },
+        }
+  );
+  render(<InvitationsPanel rfpId={7} canSend onChange={() => {}} />);
+  expect(await screen.findByRole('checkbox', { name: /Acme/ })).toBeInTheDocument();
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+  expect(screen.getByText(/The vendor was deactivated/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Retry failed/ })).not.toBeInTheDocument();
+  expect(screen.getByText('sent to old@initech.example')).toBeInTheDocument();
+});
+
 test('a refused send shows the server message and re-enables the button', async () => {
   post.mockRejectedValueOnce({
     response: { data: { message: 'Approve the RFP before sending it' } },
@@ -142,5 +164,5 @@ test('an evaluator sees the statuses but cannot send', async () => {
   await screen.findByRole('table', { name: 'Sending status' });
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Retry failed|Send to/ })).not.toBeInTheDocument();
-  expect(get).not.toHaveBeenCalledWith('/api/v1/get-all-vendors');
+  expect(get).not.toHaveBeenCalledWith('/api/v1/vendors');
 });

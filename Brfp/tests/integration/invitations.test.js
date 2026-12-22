@@ -104,6 +104,14 @@ describe('queuing (POST /rfps/:id/invitations)', () => {
     expect(queueInvitations).not.toHaveBeenCalled();
   });
 
+  test('an inactive vendor is refused by name, and nothing is queued', async () => {
+    await globex.update({ is_active: false });
+    const res = await send([acme.id, globex.id]);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'VENDOR_INACTIVE', message: 'Not active: Globex' });
+    expect(await RfpInvitation.count()).toBe(0);
+  });
+
   test('an unknown RFP is 404', async () => {
     const res = await buyer.post('/api/v1/rfps/12345/invitations').send({ vendor_ids: [acme.id] });
     expect(res.status).toBe(404);
@@ -257,6 +265,24 @@ describe('sending (the worker job)', () => {
     await expect(runJobOf(acme)).resolves.toEqual({ skipped: 'rfp_not_approved' });
     expect(sendMail).not.toHaveBeenCalled();
     expect(await invitationOf(acme)).toMatchObject({ status: 'failed', error_code: 'RFP_NOT_APPROVED' });
+  });
+
+  test('a vendor deactivated while its invitation is queued is not sent the RFP', async () => {
+    await send([acme.id]);
+    await acme.update({ is_active: false });
+    expect(await runJobOf(acme)).toEqual({ skipped: 'vendor_inactive' });
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(await invitationOf(acme)).toMatchObject({ status: 'failed', error_code: 'VENDOR_INACTIVE', sent_to_email: null });
+  });
+
+  test('an address corrected while the invitation is queued is used, and the address it went to is kept', async () => {
+    await send([acme.id]);
+    await acme.update({ vendor_email: 'tenders@acme.example' });
+    await runJobOf(acme);
+    expect(sendMail.mock.calls[0][0].to).toBe('tenders@acme.example');
+    await acme.update({ vendor_email: 'later@acme.example' });
+    const res = await buyer.get(`/api/v1/rfps/${rfp.id}/invitations`);
+    expect(res.body.data[0]).toMatchObject({ sent_to_email: 'tenders@acme.example', vendor: { email: 'later@acme.example' } });
   });
 
   test('jobs finishing at the same time are all recorded as sent', async () => {

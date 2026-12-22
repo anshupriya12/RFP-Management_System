@@ -1,159 +1,154 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import axiosInstance from '../api/axiosInstance';
+import type { Vendor as VendorType } from '../api/vendors';
 import Vendor from './Vendor';
 
-vi.mock('../api/axiosInstance', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api/axiosInstance', () => ({
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+}));
+const get = vi.mocked(axiosInstance.get);
+const post = vi.mocked(axiosInstance.post);
+const patch = vi.mocked(axiosInstance.patch);
 
-const acme = {
-  id: 1,
-  vendor_name: 'Acme',
-  vendor_email: 'sales@acme.example',
+const vendor = (id: number, name: string, over: Partial<VendorType> = {}): VendorType => ({
+  id,
+  vendor_name: name,
+  vendor_email: `sales@${name.toLowerCase()}.example`,
   description: 'Laptops',
-};
-const apiError = (status: number, message: string) => ({
-  response: { status, data: { success: false, message } },
+  is_active: true,
+  updatedAt: '2026-12-22T10:00:00.000Z',
+  ...over,
+});
+const apiError = (status: number, message: string, errors?: object[]) => ({
+  response: { status, data: { success: false, message, errors } },
 });
 
-let vendors: (typeof acme)[];
-let sessions: number;
-
+let vendors: VendorType[];
 beforeEach(() => {
-  vendors = [acme];
-  sessions = 0;
-  vi.mocked(axiosInstance.get)
-    .mockReset()
-    .mockImplementation(async (url: string) => {
-      if (url === '/api/v1/start-chat-session') {
-        sessions += 1;
-        return { data: { data: { conversation_id: `conv-${sessions}`, step: 0 } } };
-      }
-      return { data: { data: vendors } };
-    });
-  vi.mocked(axiosInstance.post)
-    .mockReset()
-    .mockImplementation(async (url: string, body: any) => {
-      if (url === '/api/v1/enter-vendor') {
-        vendors = [
-          ...vendors,
-          {
-            id: 2,
-            vendor_name: 'Globex',
-            vendor_email: 'rfp@globex.example',
-            description: body.description,
-          },
-        ];
-        return { data: { success: true, message: 'Vendor created', data: vendors[1] } };
-      }
-      if (body.username) return { data: { data: { step: 1, vendor_name: body.username } } };
-      return { data: { data: { step: 2, vendor_email: body.email } } };
-    });
+  vendors = [vendor(1, 'Acme'), vendor(2, 'Oldco', { is_active: false })];
+  get.mockReset().mockImplementation(async () => ({ data: { data: vendors } }));
+  post.mockReset();
+  patch.mockReset();
 });
 
-const input = () => screen.getByPlaceholderText('Type here...');
-async function answer(text: string) {
-  fireEvent.change(input(), { target: { value: text } });
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
-}
-async function openChat() {
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+async function openAdd() {
   render(<Vendor />);
-  await screen.findByText('Acme');
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: '+ Create Vendor' })));
+  fireEvent.click(await screen.findByText('+ Add vendor'));
 }
+const save = () => fireEvent.click(screen.getByText('Save'));
 
-test('the old greeting is gone', async () => {
-  await openChat();
-  expect(screen.queryByText(/Aerchain/)).not.toBeInTheDocument();
-  expect(screen.getByText('Enter the vendor name')).toBeInTheDocument();
-});
-
-test('a completed chat closes, refreshes the list and confirms the new vendor', async () => {
-  await openChat();
-  await answer('Globex');
-  await answer('rfp@globex.example');
-  await answer('Office chairs');
+test('adding a vendor: trimmed, confirmed, and shown in the list', async () => {
+  post.mockImplementation(async (_url, body) => {
+    vendors = [...vendors, vendor(3, 'Globex')];
+    return { data: { data: { ...vendor(3, 'Globex'), ...(body as object) } } };
+  });
+  await openAdd();
+  type('Name', ' Globex ');
+  type('Email', 'sales@globex.example');
+  type('Description', 'Chairs');
+  save();
 
   expect(await screen.findByText('Globex was added.')).toBeInTheDocument();
-  expect(screen.queryByPlaceholderText('Type here...')).not.toBeInTheDocument();
-  expect(screen.getByText('rfp@globex.example')).toBeInTheDocument();
-});
-
-test('a duplicate email (409) shows the message and asks for the email again', async () => {
-  await openChat();
-  await answer('Globex');
-  vi.mocked(axiosInstance.post).mockRejectedValueOnce(
-    apiError(409, 'A vendor with this email already exists')
-  );
-  await answer('sales@acme.example');
-
-  expect(screen.getByRole('alert')).toHaveTextContent('A vendor with this email already exists');
-  expect(screen.queryByText('Enter a short description of the vendor')).not.toBeInTheDocument();
-
-  await answer('rfp@globex.example'); // still the email step
-  expect(axiosInstance.post).toHaveBeenLastCalledWith('/api/v1/create-vendor', {
-    conversation_id: 'conv-1',
-    email: 'rfp@globex.example',
+  expect(post).toHaveBeenCalledWith('/api/v1/vendors', {
+    vendor_name: 'Globex',
+    vendor_email: 'sales@globex.example',
+    description: 'Chairs',
   });
-  expect(screen.getByText('Enter a short description of the vendor')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Globex' })).toBeInTheDocument();
 });
 
-test('a failed save keeps the chat open with the error, and Send works again', async () => {
-  await openChat();
-  await answer('Globex');
-  await answer('rfp@globex.example');
-  vi.mocked(axiosInstance.post).mockRejectedValueOnce(apiError(500, 'Something went wrong'));
-  await answer('Office chairs');
-
-  expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong');
-  expect(input()).toBeInTheDocument();
-  expect(input()).toHaveValue('Office chairs');
-  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
-  expect(screen.queryByText('Globex was added.')).not.toBeInTheDocument();
-});
-
-test('an expired session (410) starts a new one and says why', async () => {
-  await openChat();
-  vi.mocked(axiosInstance.post).mockRejectedValueOnce(
-    apiError(410, 'This session has expired. Please start again.')
+test('problems are shown at their field before anything is sent', async () => {
+  await openAdd();
+  type('Email', 'nope');
+  save();
+  expect(screen.getByText('Name is required')).toBeInTheDocument();
+  expect(screen.getByText('Description is required')).toBeInTheDocument();
+  expect(screen.getByLabelText('Email')).toHaveAccessibleDescription(
+    'Please enter a valid email address'
   );
-  await answer('Globex');
-
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'This session has expired. Please start again.'
-  );
-  expect(sessions).toBe(2);
-  await answer('Globex');
-  expect(axiosInstance.post).toHaveBeenLastCalledWith('/api/v1/create-vendor', {
-    conversation_id: 'conv-2',
-    username: 'Globex',
-  });
+  expect(post).not.toHaveBeenCalled();
 });
 
-test('Send is disabled while an answer is being saved', async () => {
-  await openChat();
-  let finish!: (v: unknown) => void;
-  vi.mocked(axiosInstance.post).mockReturnValueOnce(new Promise((r) => (finish = r)) as never);
-  fireEvent.change(input(), { target: { value: 'Globex' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  expect(axiosInstance.post).toHaveBeenCalledTimes(1);
-  await act(async () => finish({ data: { data: { step: 1, vendor_name: 'Globex' } } }));
-  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+test('an email already in use is shown at the email field, and what was typed stays', async () => {
+  const message = 'A vendor with this email already exists';
+  post.mockRejectedValueOnce(apiError(409, message, [{ field: 'vendor_email', message }]));
+  await openAdd();
+  type('Name', 'Copy');
+  type('Email', 'SALES@acme.example');
+  type('Description', 'x');
+  save();
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.getByLabelText('Email')).toHaveAccessibleDescription(message);
+  expect(screen.getByLabelText('Name')).toHaveValue('Copy');
+  expect(screen.getByText('Save')).toBeEnabled();
 });
 
-test('a vendor list that fails to load shows the message and can be retried', async () => {
-  vi.mocked(axiosInstance.get).mockRejectedValueOnce(apiError(500, 'Something went wrong'));
+test('editing sends the version it was based on, and warns about a changed address', async () => {
+  patch.mockResolvedValue({ data: { data: vendor(1, 'Acme') } });
   render(<Vendor />);
-
-  expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('Acme')).toBeInTheDocument();
+  fireEvent.click(await screen.findByLabelText('Edit Acme'));
+  expect(screen.queryByText(/New RFPs will go to this address/)).not.toBeInTheDocument();
+  type('Email', 'tenders@acme.example');
+  expect(screen.getByText(/New RFPs will go to this address/)).toBeInTheDocument();
+  save();
+  expect(await screen.findByText('Acme was saved.')).toBeInTheDocument();
+  expect(patch).toHaveBeenCalledWith('/api/v1/vendors/1', {
+    updated_at: '2026-12-22T10:00:00.000Z',
+    vendor_name: 'Acme',
+    vendor_email: 'tenders@acme.example',
+    description: 'Laptops',
+  });
 });
 
-test('with no vendors yet, says how to add one', async () => {
+test('a conflict keeps the form open with the message', async () => {
+  patch.mockRejectedValue(apiError(409, 'Someone else changed this vendor meanwhile'));
+  render(<Vendor />);
+  fireEvent.click(await screen.findByLabelText('Edit Acme'));
+  save();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed this vendor');
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+test('inactive vendors are hidden until asked for; search looks at names and emails', async () => {
+  render(<Vendor />);
+  await screen.findByText('Acme');
+  expect(screen.queryByText('Oldco')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Show inactive (1)'));
+  expect(screen.getByText('Oldco')).toBeInTheDocument();
+
+  type('Search vendors', 'OLDCO.ex');
+  expect(screen.getByText('Oldco')).toBeInTheDocument();
+  expect(screen.queryByText('Acme')).not.toBeInTheDocument();
+  type('Search vendors', 'zzz');
+  expect(screen.getByText('No vendor matches.')).toBeInTheDocument();
+});
+
+test('deactivating and reactivating; a failure is shown and the list is loaded again', async () => {
+  patch.mockResolvedValue({ data: { data: vendor(1, 'Acme') } });
+  render(<Vendor />);
+  fireEvent.click(await screen.findByLabelText('Deactivate Acme'));
+  expect(await screen.findByText(/Acme was deactivated/)).toBeInTheDocument();
+  expect(patch).toHaveBeenLastCalledWith(
+    '/api/v1/vendors/1',
+    expect.objectContaining({ is_active: false })
+  );
+
+  fireEvent.click(screen.getByLabelText('Show inactive (1)'));
+  patch.mockRejectedValueOnce(apiError(500, 'Something went wrong'));
+  fireEvent.click(screen.getByLabelText('Reactivate Oldco'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+});
+
+test('a list that fails to load can be retried; an empty one says how to start', async () => {
+  get.mockRejectedValueOnce(apiError(500, 'Something went wrong'));
   vendors = [];
   render(<Vendor />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
+  fireEvent.click(screen.getByText('Try again'));
   expect(await screen.findByText(/No vendors yet/)).toBeInTheDocument();
 });

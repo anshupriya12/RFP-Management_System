@@ -19,6 +19,7 @@ const toView = (inv, vendor) => ({
   vendor: { id: vendor.id, name: vendor.vendor_name, email: vendor.vendor_email },
   status: inv.status,
   error_code: inv.error_code,
+  sent_to_email: inv.sent_to_email ?? null,
   sent_at: inv.sent_at,
   updatedAt: inv.updatedAt,
 });
@@ -36,6 +37,11 @@ async function sendInvitations(rfpId, user, vendorIds) {
     const vendors = await Vendor.findAll({ where: { id: vendorIds }, transaction });
     const unknown = vendorIds.filter((id) => !vendors.some((v) => v.id === id));
     if (unknown.length) throw new AppError(400, 'UNKNOWN_VENDORS', `Unknown vendor ids: ${unknown.join(', ')}`);
+
+    const inactive = vendors.filter((v) => !v.is_active);
+    if (inactive.length) {
+      throw new AppError(409, 'VENDOR_INACTIVE', `Not active: ${inactive.map((v) => v.vendor_name).join(', ')}`);
+    }
 
     const existing = await RfpInvitation.findAll({ where: { rfp_id: rfp.id, vendor_id: vendorIds }, transaction });
     const result = { queued: [], skipped: [] };

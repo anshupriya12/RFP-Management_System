@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import axiosInstance from '../../api/axiosInstance';
 import { errorMessage } from '../../api/errorMessage';
 import { isSending, rfpApi, type Invitation } from '../../api/rfps';
+import { vendorApi, type Vendor } from '../../api/vendors';
 
 // How often the panel checks again while emails are queued or being sent.
 export const INVITATION_POLL_MS = 2000;
-
-type VendorOption = { id: number; vendor_name: string; vendor_email: string };
 
 const card = 'bg-white rounded-xl shadow p-6 space-y-3';
 const primary =
@@ -22,6 +20,7 @@ const FAILURE_REASONS: Record<string, string> = {
   SEND_UNCERTAIN:
     'Sending was interrupted. The vendor may already have this email; check before sending again.',
   RFP_NOT_APPROVED: 'The RFP was no longer approved when the email was due to go out.',
+  VENDOR_INACTIVE: 'The vendor was deactivated before the email was sent.',
   QUEUE_UNAVAILABLE: 'Sending could not be started.',
 };
 
@@ -52,7 +51,7 @@ function InvitationsPanel({
   onChange: () => void;
 }) {
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
-  const [vendors, setVendors] = useState<VendorOption[] | null>(null);
+  const [vendors, setVendors] = useState<Vendor[] | null>(null);
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -75,9 +74,10 @@ function InvitationsPanel({
   useEffect(() => {
     if (!canSend) return;
     let active = true;
-    axiosInstance
-      .get('/api/v1/get-all-vendors')
-      .then((res) => active && setVendors(res.data.data || []))
+    // Only active vendors can be sent an RFP, or sent it again.
+    vendorApi
+      .list()
+      .then((list) => active && setVendors(list.filter((v) => v.is_active)))
       .catch(
         (err) => active && setError(errorMessage(err, 'The vendor list could not be loaded.'))
       );
@@ -105,7 +105,9 @@ function InvitationsPanel({
   const invited = new Set((invitations ?? []).map((i) => i.vendor.id));
   const available = (vendors ?? []).filter((v) => !invited.has(v.id));
   const chosen = available.filter((v) => selected[v.id]).map((v) => v.id);
-  const failed = (invitations ?? []).filter((i) => i.status === 'failed').map((i) => i.vendor.id);
+  const failed = (invitations ?? [])
+    .filter((i) => i.status === 'failed' && vendors?.some((v) => v.id === i.vendor.id))
+    .map((i) => i.vendor.id);
 
   const send = async (vendorIds: number[]) => {
     if (!vendorIds.length || sending) return;
@@ -160,6 +162,9 @@ function InvitationsPanel({
               <tr key={inv.id} className="border-t border-gray-100 align-top">
                 <td className="py-1.5 pr-4">
                   {inv.vendor.name} <span className="text-gray-500">({inv.vendor.email})</span>
+                  {inv.sent_to_email && inv.sent_to_email !== inv.vendor.email && (
+                    <span className="block text-gray-500">sent to {inv.sent_to_email}</span>
+                  )}
                 </td>
                 <td className={`py-1.5 ${inv.status === 'failed' ? 'text-red-600' : ''}`}>
                   {statusText(inv)}
@@ -185,7 +190,7 @@ function InvitationsPanel({
       {canSend && vendors !== null && (
         <div className="space-y-2 pt-2">
           {vendors.length === 0 && (
-            <p className="text-sm text-gray-500">No vendors yet. Add one on the Add Vendor page.</p>
+            <p className="text-sm text-gray-500">No active vendors. Add one on the Vendors page.</p>
           )}
           {vendors.length > 0 && available.length === 0 && (
             <p className="text-sm text-gray-500">Every vendor has been sent this RFP.</p>
