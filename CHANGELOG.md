@@ -4,6 +4,10 @@ Changes to the RFP Management System, newest first. Roadmap task IDs refer to `E
 
 ## Unreleased
 
+### Fix — two mistakes found by the first real accuracy run
+- **Units with extra words:** the evaluation engine reads a known unit followed by other words as that unit, so a vendor's "36 months on-site" now meets "on-site warranty ≥ 3 years" instead of being impossible to compare. Engine `v2`: earlier evaluations show as out of date and can be run again.
+- **Extraction prompt v2** (`extract_proposal@v2`): asks for the bare unit of each requirement ("months", not "months on-site"), and keeps a warranty out of support terms unless support or maintenance (helpdesk, hours, response times, SLA) is stated. v1 is kept, and proposals already extracted with it keep their values.
+
 ### Fix — Gemini refused every extraction request
 - With the real API, every proposal extraction failed with 400 ("the specified schema produces a constraint that has too many states"): the JSON schema sent to Gemini carried a size or range limit on almost every field. The tests use a fake Gemini, so this was found by the first real run of the accuracy evaluation.
 - The schema sent to Gemini now leaves out size and range limits (`src/ai/client.js`); the answer is still checked against the full Zod schema, with one repair attempt. This covers every prompt (drafting, reply scoring, extraction).
